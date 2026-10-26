@@ -262,6 +262,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
 
     @Volatile // 被 PlaybackService 定时线程读（serviceDurationMs）
     private var video_all: Int = 0
+
+    /** 末尾续播去重：onCompletion 若提前触发，seek 回当前位置续播一次，本集只续播一次防循环。 */
+    private var tailResumed = false
     // 主线程的 progressChange 定时器写、弹幕渲染线程读（见 bindDanmakuView 的位置回调），
     // 必须 volatile：弹幕线程不再直接调 ijkPlayer.currentPosition（那是取原生锁的 JNI 调用），
     // 只读这个内存值，没有 volatile 可能长期读到 0 / 过期位置，导致弹幕时间轴错乱。
@@ -1421,6 +1424,24 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
 
         ijkPlayer!!.setOnCompletionListener { completedPlayer ->
             if (destroyed || completedPlayer !== ijkPlayer) return@setOnCompletionListener
+            // ijkplayer 在视频末尾常提前约 1 秒触发 onCompletion（音视频一起停），
+            // 导致最后 1 秒内容没播完就被判定为播完。这里若发现播放头离 duration 还差
+            // 超过 0.5 秒、且本集还没续播过，就 seek 回当前位置继续播，让剩余内容真正播完。
+            // 只续播一次：内容确实较短时第二次 onCompletion 仍会提前，但不再续播，走正常完成。
+            val tailPos = completedPlayer.currentPosition
+            val tailDur = completedPlayer.duration
+            if (tailDur > 0 && tailPos > 0 && tailPos < tailDur - 500 && !tailResumed) {
+                tailResumed = true
+                Logu.w("末尾续播", "pos=$tailPos dur=$tailDur gap=${tailDur - tailPos}")
+                try {
+                    completedPlayer.seekTo(tailPos.toLong())
+                    completedPlayer.start()
+                } catch (e: Exception) {
+                    Logu.e("末尾续播", "续播失败：${e.message}")
+                }
+                return@setOnCompletionListener
+            }
+            tailResumed = false
             finishWatching = true
             // 看完立刻上报 -1（"已看完"）：退出路径补报的是当前位置，服务端只会记成
             // "看到最后几秒"，续播就停在本集末尾而不是接着看下一集。番剧（epid）才有这个语义
@@ -3958,6 +3979,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
         sponsorHandled.clear()
         lastSkippedSponsor = null
         clearSponsorMarks()
+        tailResumed = false
 
         interactionData = null
         currentEdgeId = 0
@@ -4642,6 +4664,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
 
         isPrepared = true
         video_all = ijkPlayer!!.duration.toInt()
+        tailResumed = false
 
         changeVideoSize()
 
