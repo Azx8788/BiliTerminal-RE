@@ -22,6 +22,10 @@ class HighEnergyProgressBar @JvmOverloads constructor(
     private var stepSec = 10
     private var showHighEnergy = true
 
+    /** 赞助片段在进度条上的标记区间（毫秒，闭区间）。null 表示没有标记。 */
+    private var sponsorSegments: List<LongRange>? = null
+    private var sponsorPaint: Paint
+
     init {
         // 高能进度条此前写死旧版 B站粉（#FB7299），切主题不跟着变；
         // 这里取当前主题主色，并保持原来的不透明度（线条 A8=66%、填充 33=20%）
@@ -40,6 +44,14 @@ class HighEnergyProgressBar @JvmOverloads constructor(
         fillPaint.isAntiAlias = true
         fillPaint.color = 0x33000000 or accentRgb
         fillPaint.style = Paint.Style.FILL
+
+        // 赞助片段用固定琥珀色，不跟主题走：它要表达「这一段是广告」，
+        // 必须和主题主色画的高能波形、以及进度条自身的已播颜色一眼分得开。
+        // 90% 不透明，压在轨道上仍能看见底下的进度边界。
+        sponsorPaint = Paint()
+        sponsorPaint.isAntiAlias = true
+        sponsorPaint.color = 0xE6FFB300.toInt()
+        sponsorPaint.style = Paint.Style.FILL
     }
 
     fun setHighEnergyData(data: FloatArray?, stepSec: Int) {
@@ -58,6 +70,23 @@ class HighEnergyProgressBar @JvmOverloads constructor(
         invalidate()
     }
 
+    /**
+     * 设置赞助片段的标记区间（毫秒，闭区间）。
+     *
+     * 只接受区间本身，不依赖播放页的数据类：[com.RobinNotBad.BiliClient.player.SponsorBlockSkip.Segment]
+     * 属于播放逻辑，控件不该反过来依赖它。传 null 或空表等于清空。
+     */
+    fun setSponsorSegments(segments: List<LongRange>?) {
+        this.sponsorSegments = segments
+        invalidate()
+    }
+
+    fun clearSponsorSegments() {
+        if (sponsorSegments == null) return
+        sponsorSegments = null
+        invalidate()
+    }
+
     @Synchronized
     override fun onDraw(canvas: Canvas) {
         if (showHighEnergy && highEnergyData != null && highEnergyData!!.isNotEmpty()) {
@@ -65,6 +94,37 @@ class HighEnergyProgressBar @JvmOverloads constructor(
         }
 
         super.onDraw(canvas)
+
+        // 放在 super 之后：这一段的轨道与已播颜色都要被琥珀色替换掉，
+        // 用户扫一眼进度条就知道广告在哪一段。
+        drawSponsorMarks(canvas)
+    }
+
+    /** 把每个赞助区间换算成 x 坐标，只染轨道那一条，不动整块背景。 */
+    private fun drawSponsorMarks(canvas: Canvas) {
+        val segments = sponsorSegments ?: return
+        if (segments.isEmpty()) return
+        val maxValue = max
+        if (maxValue <= 0) return
+        val usableWidth = width - paddingLeft - paddingRight
+        if (usableWidth <= 0) return
+
+        // 轨道高度取进度条 drawable 的固有高度；LayerDrawable 常返回 -1，回退到 4dp。
+        val trackHeight = progressDrawable?.intrinsicHeight?.takeIf { it > 0 }?.toFloat()
+            ?: (4f * resources.displayMetrics.density)
+        val centerY = height / 2f
+        val top = centerY - trackHeight / 2f
+        val bottom = centerY + trackHeight / 2f
+        val startX = paddingLeft.toFloat()
+
+        for (range in segments) {
+            val from = range.first.coerceIn(0L, maxValue.toLong())
+            val to = range.last.coerceIn(0L, maxValue.toLong())
+            if (to <= from) continue
+            val left = startX + from.toFloat() / maxValue * usableWidth
+            val right = startX + to.toFloat() / maxValue * usableWidth
+            canvas.drawRect(left, top, right, bottom, sponsorPaint)
+        }
     }
 
     private fun drawHighEnergy(canvas: Canvas) {

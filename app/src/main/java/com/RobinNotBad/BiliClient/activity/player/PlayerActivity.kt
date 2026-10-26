@@ -3143,6 +3143,29 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
     }
 
     /**
+     * 把赞助片段同步到进度条。
+     *
+     * 控件只认识毫秒区间，秒值在这里换算。进度条尚未初始化时直接跳过：正常调用点都在
+     * `findViewById` 之后，这里的判断只是防御。
+     */
+    private fun applySponsorMarks(segments: List<SponsorBlockSkip.Segment>) {
+        if (!::seekbar_progress.isInitialized) return
+        seekbar_progress.setSponsorSegments(
+            segments.map { seg ->
+                val from = (seg.fromSec * 1000).toLong()
+                val to = (seg.toSec * 1000).toLong()
+                from..to
+            }
+        )
+    }
+
+    /** 清掉进度条上的赞助标记。切 P、重新拉取前都要清，避免画着过期的区间。 */
+    private fun clearSponsorMarks() {
+        if (!::seekbar_progress.isInitialized) return
+        seekbar_progress.clearSponsorSegments()
+    }
+
+    /**
      * 拉取 SponsorBlock 跳过片段。
      *
      * 只对在线 UGC 生效：番剧（epid>0）不在 SponsorBlock 的 BVID 数据库覆盖范围内，
@@ -3154,6 +3177,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
         if (!sponsorBlockEnabled()) return
         if (!isOnlineVideo || isLiveMode) return
         if (epid > 0) return
+        // 新请求发起时先摘掉旧标记：请求还没回来之前，进度条不该继续画着上一个视频的广告区间
+        clearSponsorMarks()
         // 先把 aid/cid 快照下来：本方法在后台线程执行，之后比对用的就是这两个值
         val reqAid = aid
         val reqCid = cid
@@ -3174,6 +3199,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
                 sponsorSegments = parsed
                 sponsorHandled.clear()
                 lastSkippedSponsor = null
+                applySponsorMarks(parsed)
                 Logu.d("跳过赞助", "加载 " + parsed.size + " 段 bvid=" + bvid + " cid=" + reqCid)
             }
         }
@@ -3931,6 +3957,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener {
         sponsorSegments = emptyList()
         sponsorHandled.clear()
         lastSkippedSponsor = null
+        clearSponsorMarks()
 
         interactionData = null
         currentEdgeId = 0
