@@ -457,10 +457,14 @@ object SettingsKeys {
      *
      * 关着的时候音量键调的是 ijk 软件增益（0~100%，1% 一档，不影响其它应用）；
      * 打开后改成调手表的系统媒体音量，退出本 App 后音量变化对其它应用同样有效。
+     * 应用独立音量在两种模式下始终生效，打开此项不再重置增益。
      * 两种模式的步进/百分比换算都在 `player/PlayerVolumePolicy`，读取点见
      * `activity/video/ShortVideoPlayerActivity` 的 changeVolume（每次按下现读，改完即生效）。
      */
     const val SHORTVIDEO_SYSTEM_VOLUME = "shortvideo_system_volume"
+
+    /** 应用独立音量（0~100 的对数滑条）；读写与旧线性档位迁移统一走 AppVolume。 */
+    const val APP_VOLUME_PERCENT = "app_volume_percent_v1"
     /**
      * 弹幕磁盘缓存上限（list_choose 存字符串，单位 MB）。
      *

@@ -736,6 +736,8 @@ CenterThreadPool.supplyAsyncWithLiveData { fetch...().getOrThrow() }
 
 ### 7.4 两个视频播放器是两套独立实现（改播放前必读）
 
+**26.11.29 应用独立音量**：`player/AppVolume` 统一读写 `SettingsKeys.APP_VOLUME_PERCENT`，旧 `player_volume_gain_percent` 只读迁移；`PlayerVolumePolicy` 映射 0=静音、1~100=-60~0 dB，迁移向下取档避免升级后变响。设置页 `AppVolumeControl` 与长视频面板写同一存档；`PlayerActivity`（含外挂 MediaPlayer）和 `IjkPlayerBridge` 订阅更新，销毁时取消。长视频 `start-on-prepared=0`，起播前套增益；短视频每次 start 现读，系统音量按钮模式也不重置软件增益。新增代码仅用 API 21 及以下已有接口，不依赖 VolumeShaper 或音效服务。真机听感与 ROM 音频兼容性见 `docs/review/app-volume-android5.txt`。
+
 工程里**没有统一的播放层**，两个播放器各写各的，共用代码只有 `player/IjkPlayerBridge.kt` 这一小块：
 
 | | 普通视频播放器 | 短视频播放器 |

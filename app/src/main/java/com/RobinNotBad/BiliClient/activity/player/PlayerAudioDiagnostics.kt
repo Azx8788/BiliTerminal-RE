@@ -4,8 +4,8 @@ package com.RobinNotBad.BiliClient.activity.player
  * 播放页「连蓝牙后音量只有别家一半」的诊断拼装（反馈 #182）——**只观测，不改任何音量行为**。
  *
  * 反馈原话是「仅音频模式连蓝牙音响放歌，音量只有其他音乐软件的不到一半」。代码里查不到确定成因：
- * 软件增益默认 100%（[PlayerVolumePolicy.DEFAULT_PERCENT]），音量键走的是系统
- * `STREAM_MUSIC`（`PlayerControlDelegate`），外挂音轨在 prepare 前就按同一增益 setVolume。
+ * 软件增益默认 100%；应用音量由 AppVolume 统一控制，外挂音轨在 prepare 前也设置同一增益。
+ * 系统 `STREAM_MUSIC` 仍是另一层限制，诊断同时记录两层。
  * 也就是说「软件这一层没砍半」，剩下的只可能在**系统媒体音量档位、蓝牙绝对音量、音频焦点被抢**
  * 这几层，而这些都只能在现场读到。
  *

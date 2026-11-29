@@ -55,6 +55,7 @@ import com.RobinNotBad.BiliClient.player.IjkPlayerBridge
 import com.RobinNotBad.BiliClient.player.PlayerState
 import com.RobinNotBad.BiliClient.player.PlayerUiSwitch
 import com.RobinNotBad.BiliClient.player.PlayerVolumePolicy
+import com.RobinNotBad.BiliClient.player.AppVolume
 import com.RobinNotBad.BiliClient.player.ShortVideoDanmakuPolicy
 import com.RobinNotBad.BiliClient.player.ShortVideoSurfaceAction
 import com.RobinNotBad.BiliClient.player.ShortVideoSurfaceRebindPolicy
@@ -718,12 +719,8 @@ class ShortVideoPagerAdapter(
          * 短视频原先调的是**系统媒体音量**（`setStreamVolume` ±1 档），手表上只有很少几档，
          * 20% 一下跳到 33% 调不出细档；这里改走 ijk 的采样级增益，1% 一档，且与长视频手感一致。
          */
-        private var volumeGainPercent: Int = PlayerVolumePolicy.sanitize(
-            SharedPreferencesUtil.getInt(
-                PlayerVolumePolicy.KEY_GAIN_PERCENT,
-                PlayerVolumePolicy.DEFAULT_PERCENT
-            )
-        )
+        private val volumeGainPercent: Int
+            get() = AppVolume.percent()
 
         private var gestureDetector: GestureDetector? = null
         private var scaleGestureDetector: ScaleGestureDetector? = null
@@ -1141,14 +1138,7 @@ class ShortVideoPagerAdapter(
                 changeSystemVolume(addOrCut)
                 return
             }
-            val next = PlayerVolumePolicy.step(
-                volumeGainPercent,
-                if (addOrCut) 1 else -1,
-                PlayerVolumePolicy.COARSE_STEP_PERCENT
-            )
-            applyVolumeGain(next)
-            // 与长视频共用存档键：在短视频里调完，回到长视频播放器也是同一档
-            SharedPreferencesUtil.putInt(PlayerVolumePolicy.KEY_GAIN_PERCENT, next)
+            val next = AppVolume.step(if (addOrCut) 1 else -1)
             showVolumePercent(next)
         }
 
@@ -1167,7 +1157,10 @@ class ShortVideoPagerAdapter(
         /** 音量提示条：显示 3 秒后自动收起（两种模式共用）。 */
         private fun showVolumePercent(percent: Int) {
             showSound?.visibility = View.VISIBLE
-            showSound?.text = activity.getString(R.string.player_port_volume_percent, percent)
+            showSound?.text = activity.getString(
+                if (systemVolumeEnabled()) R.string.player_port_volume_percent else R.string.text_app_volume_percent,
+                percent
+            )
             hideVolumeRunnable?.let { mainHandler.removeCallbacks(it) }
             hideVolumeRunnable = Runnable { showSound?.visibility = View.GONE }
             mainHandler.postDelayed(hideVolumeRunnable!!, 3000)
@@ -1194,29 +1187,11 @@ class ShortVideoPagerAdapter(
             return volumeGainPercent
         }
 
-        /** 把 [percent] 打到当前播放器的软件增益上，并记到本页字段。 */
-        private fun applyVolumeGain(percent: Int) {
-            volumeGainPercent = PlayerVolumePolicy.clampPercent(percent)
-            val gain = PlayerVolumePolicy.percentToGain(volumeGainPercent)
-            playerBridge.setVolume(gain, gain)
-        }
-
         /** 起播时把存档增益打到新播放器上（每个分页 holder 各自一份播放器）。 */
         private fun applyStoredVolumeGain() {
-            if (systemVolumeEnabled()) {
-                // 系统音量模式下 App 增益固定满格：否则「系统 100% × 上次在 App 里调到 40%」
-                // 会变成双重衰减，用户把系统音量拉满还是小声。存档里的增益不动——切回
-                // 「App 内增益」模式时照旧按用户上次填的值走。
-                applyVolumeGain(PlayerVolumePolicy.MAX_PERCENT)
-                return
-            }
-            volumeGainPercent = PlayerVolumePolicy.sanitize(
-                SharedPreferencesUtil.getInt(
-                    PlayerVolumePolicy.KEY_GAIN_PERCENT,
-                    PlayerVolumePolicy.DEFAULT_PERCENT
-                )
-            )
-            applyVolumeGain(volumeGainPercent)
+            // 即使按钮选择了控制系统音量，应用独立音量也不能被重置为满格。
+            val gain = AppVolume.gain()
+            playerBridge.setVolume(gain, gain)
         }
 
         /**

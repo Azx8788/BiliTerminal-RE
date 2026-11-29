@@ -109,6 +109,10 @@ object SettingsIndex {
         }
 
         // ---- 子页面 ----
+        list += Entry(text(R.string.setting_app_volume), text(R.string.desc_app_volume),
+            "音量 声音 太响 低音量 静音 无极调音 Android 5") { a ->
+            a.startActivity(Intent(a, SettingPlayerChooseActivity::class.java))
+        }
         list += Entry(text(R.string.pagename_setting_player_choose), text(R.string.settingtext_settingsindex_002)) { a ->
             a.startActivity(Intent(a, SettingPlayerChooseActivity::class.java))
         }

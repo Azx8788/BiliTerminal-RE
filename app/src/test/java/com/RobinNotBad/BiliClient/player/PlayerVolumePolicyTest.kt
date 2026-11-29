@@ -26,10 +26,19 @@ class PlayerVolumePolicyTest {
     }
 
     @Test
-    fun 中间百分比按百等分换算() {
-        assertEquals(0.01f, PlayerVolumePolicy.percentToGain(1), delta)
-        assertEquals(0.5f, PlayerVolumePolicy.percentToGain(50), delta)
-        assertEquals(0.99f, PlayerVolumePolicy.percentToGain(99), delta)
+    fun 低音量比旧版最小非零档再降低二十分贝() {
+        assertEquals(0.001f, PlayerVolumePolicy.percentToGain(1), delta)
+        assertEquals(0.01f, PlayerVolumePolicy.percentToGain(34), delta)
+        assertEquals(0.1f, PlayerVolumePolicy.percentToGain(67), delta)
+    }
+
+    @Test
+    fun 每个非静音档位都严格递增且不放大() {
+        for (percent in 1..100) {
+            val gain = PlayerVolumePolicy.percentToGain(percent)
+            assertTrue(gain > PlayerVolumePolicy.percentToGain(percent - 1))
+            assertTrue(gain <= 1f)
+        }
     }
 
     @Test
@@ -48,12 +57,16 @@ class PlayerVolumePolicyTest {
     }
 
     @Test
-    fun 增益反向换算按四舍五入回百分比() {
+    fun 旧版每一个档位迁移后都不更响且非零不丢成静音() {
         assertEquals(0, PlayerVolumePolicy.gainToPercent(0f))
-        assertEquals(42, PlayerVolumePolicy.gainToPercent(0.42f))
-        assertEquals(0, PlayerVolumePolicy.gainToPercent(0.004f))
-        assertEquals(50, PlayerVolumePolicy.gainToPercent(0.5f))
         assertEquals(100, PlayerVolumePolicy.gainToPercent(1f))
+        for (old in 1..100) {
+            val migrated = PlayerVolumePolicy.fromLegacyPercent(old)
+            val gain = PlayerVolumePolicy.percentToGain(migrated)
+            assertTrue("迁移放大了旧档位 $old", gain <= old / 100f)
+            assertTrue(gain > 0f)
+            assertTrue("迁移衰减超过一档 $old", gain >= old / 100f * 0.93f)
+        }
     }
 
     @Test
@@ -63,8 +76,8 @@ class PlayerVolumePolicyTest {
     }
 
     @Test
-    fun 非数字增益退回默认值而不是静音() {
-        assertEquals(PlayerVolumePolicy.DEFAULT_PERCENT, PlayerVolumePolicy.gainToPercent(Float.NaN))
+    fun 非数字增益不恢复成满格() {
+        assertEquals(0, PlayerVolumePolicy.gainToPercent(Float.NaN))
     }
 
     @Test
@@ -77,8 +90,9 @@ class PlayerVolumePolicyTest {
 
     @Test
     fun 步进常规加减() {
-        assertEquals(55, PlayerVolumePolicy.step(50, 1))
-        assertEquals(45, PlayerVolumePolicy.step(50, -1))
+        assertEquals(51, PlayerVolumePolicy.step(50, 1))
+        assertEquals(49, PlayerVolumePolicy.step(50, -1))
+        assertEquals(1, PlayerVolumePolicy.step(0, 1))
         assertEquals(51, PlayerVolumePolicy.step(50, 1, PlayerVolumePolicy.FINE_STEP_PERCENT))
         assertEquals(49, PlayerVolumePolicy.step(50, -1, PlayerVolumePolicy.FINE_STEP_PERCENT))
     }
@@ -111,7 +125,7 @@ class PlayerVolumePolicyTest {
     @Test
     fun 双声道增益一致() {
         val pair = PlayerVolumePolicy.gainPair(30)
-        assertEquals(0.3f, pair.first, delta)
+        assertEquals(PlayerVolumePolicy.percentToGain(30), pair.first, delta)
         assertEquals(pair.first, pair.second, delta)
     }
     @Test

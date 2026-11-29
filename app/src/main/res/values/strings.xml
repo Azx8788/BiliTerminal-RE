@@ -3613,4 +3613,10 @@
     <string name="live_rank_guard_lv1">总督</string>
     <string name="live_rank_guard_lv2">提督</string>
     <string name="live_rank_guard_lv3">舰长</string>
+    <string name="setting_app_volume">应用独立音量</string>
+    <string name="desc_app_volume">仅调节本应用内置播放器，长短视频、缓存和后台播放共用并记忆。低音量区精细调节，0 为静音。系统媒体音量为 0 时仍然无声，外部播放器不受此项控制。</string>
+    <string name="text_app_volume_percent">应用音量：%1$d%%</string>
+    <string name="btn_app_volume_down">降低一档</string>
+    <string name="btn_app_volume_up">提高一档</string>
+    <string name="desc_app_volume_system_keys">仅切换短视频音量按钮控制系统媒体音量，应用独立音量仍保持生效。</string>
 </resources>

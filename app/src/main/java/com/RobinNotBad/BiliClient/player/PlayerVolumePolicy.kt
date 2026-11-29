@@ -1,19 +1,23 @@
 package com.RobinNotBad.BiliClient.player
 
+import kotlin.math.floor
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * 「无极调音」的纯逻辑：播放器软件增益（0~100%）与 ijk `setVolume` 采样级增益（0.0~1.0）互转。
+ * 应用独立音量：0 是静音，1~100 按 -60~0 dB 映射到播放器增益。
  *
  * 为什么需要它：手表的系统媒体音量通常只有很少几档（`AudioManager.getStreamMaxVolume` 返回值很小），
  * 只靠 `setStreamVolume` 一档一档加减，会出现「20% 直接跳到 33%」的手感，调不出 30% 这种需求；
- * 而 ijk 的 `setVolume(left, right)` 是解码后在采样上做线性乘算，可以 1% 一档地细调，且与系统音量互不干扰。
+ * 只调用播放器 `setVolume(left, right)`，不修改系统媒体音量；Android 5 及更早的支持版本均可用。
+ * 百分比表示滑条位置，不是采样幅度百分比。低音量区提供更多可调档位。
  *
  * 这里只放纯计算与边界钳制，不碰 Android API，方便直接在 JVM 上单测（见 `PlayerVolumePolicyTest`）。
  */
 object PlayerVolumePolicy {
 
-    /** 增益百分比的持久化键（int，0~100）。缺失或脏数据都按 [DEFAULT_PERCENT] 处理。 */
+    /** 旧版线性增益键，只用于迁移，不再写入。 */
     const val KEY_GAIN_PERCENT = "player_volume_gain_percent"
 
     /**
@@ -33,8 +37,8 @@ object PlayerVolumePolicy {
     /** 滑条/细调时 1% 一档。 */
     const val FINE_STEP_PERCENT = 1
 
-    /** 音量键短按粗调时 5% 一档。 */
-    const val COARSE_STEP_PERCENT = 5
+    /** 按钮也逐档调节，避免低音量设备从静音一步跳到较大音量。 */
+    const val COARSE_STEP_PERCENT = 1
 
     /** 把任意整数百分比钳到 [MIN_PERCENT]..[MAX_PERCENT]。 */
     fun clampPercent(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
@@ -45,18 +49,27 @@ object PlayerVolumePolicy {
      */
     fun sanitize(storedPercent: Int): Int = clampPercent(storedPercent)
 
-    /** 百分比 → 采样级增益。0 → 0.0（静音），100 → 1.0（不放大）。 */
-    fun percentToGain(percent: Int): Float = clampPercent(percent) / MAX_PERCENT.toFloat()
+    /** 1 → 0.001（-60 dB），100 → 1.0；0 单独处理为精确静音。 */
+    fun percentToGain(percent: Int): Float {
+        val value = clampPercent(percent)
+        if (value == 0) return 0f
+        return 10.0.pow((value - MAX_PERCENT) * 3.0 / 99.0).toFloat()
+    }
 
     /**
-     * 采样级增益 → 百分比（四舍五入），用于把外部算出的增益回显到滑条。
-     *
-     * NaN（例如脏第三方库返回值）没有可比较语义，退回 [DEFAULT_PERCENT]，不要当成 0 静音。
+     * 采样级增益 → 滑条档位，向下取整，迁移旧设置时绝不能增大输出。
+     * 非法的 NaN 按静音处理，避免异常值把低音量恢复为满格。
      */
     fun gainToPercent(gain: Float): Int {
-        if (gain.isNaN()) return DEFAULT_PERCENT
-        return clampPercent((gain * MAX_PERCENT).roundToInt())
+        if (gain.isNaN() || gain < percentToGain(1)) return 0
+        if (gain >= 1f) return MAX_PERCENT
+        var percent = floor(MAX_PERCENT + log10(gain.toDouble()) * 33.0).toInt().coerceIn(1, MAX_PERCENT)
+        // 浮点舍入不能让「向下取整」反而超过原增益。
+        while (percent > 0 && percentToGain(percent) > gain) percent--
+        return percent
     }
+
+    fun fromLegacyPercent(percent: Int): Int = gainToPercent(clampPercent(percent) / 100f)
 
     /** 步长钳制：0 或负数步长会退化成 [FINE_STEP_PERCENT]，避免「按了没反应」。 */
     fun coerceStep(step: Int): Int = step.coerceIn(FINE_STEP_PERCENT, MAX_PERCENT)

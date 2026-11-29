@@ -11,6 +11,7 @@ import com.RobinNotBad.BiliClient.activity.player.PlayerSwipeSeekScalePolicy
 import com.RobinNotBad.BiliClient.activity.player.PlayerZoomDiagnostics
 import com.RobinNotBad.BiliClient.activity.player.PlayerZoomLastSnapshot
 import com.RobinNotBad.BiliClient.activity.settings.SettingSkipActivity
+import com.RobinNotBad.BiliClient.activity.settings.SettingPlayerChooseActivity
 import com.RobinNotBad.BiliClient.adapter.SettingsAdapter
 import com.RobinNotBad.BiliClient.model.SettingSection
 import com.RobinNotBad.BiliClient.util.DanmakuDiskCache
@@ -213,7 +214,7 @@ object PlayerSettingsGroups {
         // 反馈 #191：短视频的音量键默认仍调 App 内增益（1% 一档），想要联动系统音量的人打开这一项。
         SettingSection("switch", context.getString(R.string.player_port_system_volume_name),
             SettingsKeys.SHORTVIDEO_SYSTEM_VOLUME,
-            context.getString(R.string.player_port_system_volume_desc), "false")
+            context.getString(R.string.desc_app_volume_system_keys), "false")
     )
 
     private fun defaults(
@@ -222,6 +223,11 @@ object PlayerSettingsGroups {
         audioOnlyDefault: String,
         orientationDefault: String
     ) = listOf(
+        SettingSection("nav", context.getString(R.string.setting_app_volume),
+            SettingsKeys.APP_VOLUME_PERCENT, context.getString(R.string.desc_app_volume), "",
+            SettingsAdapter.NavExtra(R.drawable.icon_menu, { view ->
+                view.context.startActivity(Intent(view.context, SettingPlayerChooseActivity::class.java))
+            })),
         listChoose(context.getString(R.string.setting_player_default_danmaku),
             SettingsKeys.PLAYER_DEFAULT_DANMAKU,
             context.getString(R.string.desc_setting_player_default_danmaku),

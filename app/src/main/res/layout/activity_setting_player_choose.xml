@@ -54,6 +54,11 @@
             android:orientation="vertical">
 
 
+            <com.RobinNotBad.BiliClient.ui.widget.AppVolumeControl
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:padding="8dp" />
+
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/terminalPlayer"
                 android:layout_width="match_parent"

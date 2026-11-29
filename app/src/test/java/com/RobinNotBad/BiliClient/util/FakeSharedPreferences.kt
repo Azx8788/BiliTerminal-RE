@@ -20,6 +20,7 @@ import java.util.HashSet
  */
 class FakeSharedPreferences : SharedPreferences {
     private val map = HashMap<String, Any?>()
+    private val listeners = HashSet<SharedPreferences.OnSharedPreferenceChangeListener>()
 
     /**
      * [getString] 被调用的次数。
@@ -57,9 +58,13 @@ class FakeSharedPreferences : SharedPreferences {
 
     override fun edit(): SharedPreferences.Editor = FakeEditor()
 
-    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {}
+    override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        listeners.add(listener)
+    }
 
-    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {}
+    override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        listeners.remove(listener)
+    }
 
     private inner class FakeEditor : SharedPreferences.Editor {
         private val changes = HashMap<String, Any?>()
@@ -112,9 +117,16 @@ class FakeSharedPreferences : SharedPreferences {
         }
 
         override fun apply() {
+            val previous = HashMap(map)
             if (clearAll) map.clear()
             removed.forEach { map.remove(it) }
             changes.forEach { (k, v) -> map[k] = v }
+            // 与平台一样，先提交整批值再通知。快照允许监听器在回调里取消订阅。
+            val changedKeys = (previous.keys + map.keys).filter { previous[it] != map[it] }
+            val snapshot = listeners.toList()
+            changedKeys.forEach { key ->
+                snapshot.forEach { it.onSharedPreferenceChanged(this@FakeSharedPreferences, key) }
+            }
         }
     }
 }

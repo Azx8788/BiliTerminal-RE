@@ -121,6 +121,7 @@ import com.RobinNotBad.BiliClient.player.QualityAccessPolicy
 import com.RobinNotBad.BiliClient.player.LocalAudioTrackPolicy
 import com.RobinNotBad.BiliClient.player.PlayerSurfaceBinder
 import com.RobinNotBad.BiliClient.player.PlayerVolumePolicy
+import com.RobinNotBad.BiliClient.player.AppVolume
 import com.RobinNotBad.BiliClient.player.SkipCancelPolicy
 import com.RobinNotBad.BiliClient.player.SkipOpEdPrefs
 import com.RobinNotBad.BiliClient.player.SkipOpEdPolicy
@@ -332,8 +333,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private lateinit var text_volume_title: TextView
     private lateinit var text_newvolume: TextView
 
-    /** 当前软件增益（百分比 0~100），唯一真相；换算/钳制见 [PlayerVolumePolicy]。 */
+    /** 当前应用音量档位（0~100）；AppVolume 存档与监听器保持同步。 */
     private var volumeGainPercent = PlayerVolumePolicy.DEFAULT_PERCENT
+    private var stopObservingVolume: (() -> Unit)? = null
 
     @JvmField var text_title: TextView? = null
     private lateinit var text_subtitle: TextView
@@ -3181,7 +3183,11 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-auto-rotate", 1)
         ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "mediacodec-handle-resolution-change", 1)
         ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "framedrop", 4)
-        ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 1)
+        // 自动起播会早于 onPrepared 中的音量恢复，低音量设备会先响一下；统一由回调末尾起播。
+        ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "start-on-prepared", 0)
+        volumeGainPercent = AppVolume.percent()
+        val initialGain = PlayerVolumePolicy.percentToGain(volumeGainPercent)
+        ijkPlayer!!.setVolume(initialGain, initialGain)
         ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "analyzeduration", 100)
         ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, "soundtouch", 1)
         ijkPlayer!!.setOption(IjkMediaPlayer.OPT_CATEGORY_FORMAT, "dns_cache_clear", 1)
@@ -4774,39 +4780,20 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
 
     @SuppressLint("SetTextI18n")
     fun changeVolume(addOrCut: Boolean) {
-        // 短按音量键仍按老行为调系统媒体音量 ±1 档：手表上单手握持时短按最顺手，
-        // 改成 1% 步进会出现「按十下才动一格」的体感倒退；细调走长按弹出的无极调音滑条。
-        // 唯一要兜的坑：增益被拉到 0% 时系统音量再大也没声，用户会以为播放器坏了 ——
-        // 所以短按「音量+」顺手把软件增益救回默认 100%（与手机上「音量+ 解除静音」的直觉一致）。
-        if (addOrCut && PlayerVolumePolicy.isMuted(volumeGainPercent)) {
-            volumeGainPercent = PlayerVolumePolicy.DEFAULT_PERCENT
-            persistVolumeGain()
-            applyVolumeGain()
-            syncVolumePanel()
-        }
-        var volumeNow = audioManager!!.getStreamVolume(AudioManager.STREAM_MUSIC)
-        val volumeMax = audioManager!!.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        val volumeNew = volumeNow + (if (addOrCut) 1 else -1)
-        if (volumeNew in 0..volumeMax) {
-            audioManager!!.setStreamVolume(AudioManager.STREAM_MUSIC, volumeNew, 0)
-            volumeNow = volumeNew
-        }
-        val show = (volumeNow.toFloat() / volumeMax.toFloat() * 100).toInt()
+        // 应用独立音量逐档调整；0 → 1，不再从静音直接跳到 100%。
+        val show = AppVolume.step(if (addOrCut) 1 else -1)
 
         text_volume.visibility = View.VISIBLE
-        text_volume.text = UiText.fmt(UiText.of("音量：%1\$s%%"), show)
+        text_volume.text = getString(R.string.text_app_volume_percent, show)
 
         text_volume.removeCallbacks(hideVolume)
         text_volume.postDelayed(hideVolume, 3000)
         autohideReset()
-        // #41：短按音量键可能正好把系统媒体音量从 0 调上来（或调到 0）。
-        // 外挂音轨的播放/暂停要当场跟上，别等 250ms 定时器那一轮——用户能听出这个延迟。
-        syncExternalAudioPlayback()
     }
 
     private val hideVolume = Runnable { text_volume.visibility = View.GONE }
 
-    // ==================== 无极调音（软件增益 0~100%） ====================
+    // ==================== 应用独立音量（0~100 对数档位） ====================
 
     /**
      * 读存档、接线滑条，只在 onCreate 调一次。
@@ -4815,13 +4802,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
      * [PlayerVolumePolicy.sanitize] 钳到 0~100 再用于播放。
      */
     private fun initVolumePanel() {
-        volumeGainPercent = PlayerVolumePolicy.sanitize(
-            SharedPreferencesUtil.getInt(
-                PlayerVolumePolicy.KEY_GAIN_PERCENT,
-                PlayerVolumePolicy.DEFAULT_PERCENT
-            )
-        )
-        text_volume_title.text = UiText.of("无极调音")
+        volumeGainPercent = AppVolume.percent()
+        text_volume_title.text = getString(R.string.setting_app_volume)
         seekbar_volume.max = PlayerVolumePolicy.MAX_PERCENT
         syncVolumePanel()
 
@@ -4830,8 +4812,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
                 if (!fromUser) return
                 volumeGainPercent = PlayerVolumePolicy.clampPercent(progress)
                 text_newvolume.text = volumePercentText(volumeGainPercent)
-                applyVolumeGain()
-                // 拖动过程中不落盘（1% 一档会连写几十次存储），只把自动收起往后推
+                // apply 异步落盘，同时通知后台音轨与其它已经预加载的播放器。
+                persistVolumeGain()
                 layout_volume.removeCallbacks(hideVolumePanel)
                 layout_volume.postDelayed(hideVolumePanel, VOLUME_PANEL_AUTO_HIDE_MS)
                 // 同步把控制栏的自动隐藏计时推后：否则控制栏 4s 一到 hidecon 会连面板一起收掉，
@@ -4853,12 +4835,19 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
 
         // 点面板空白处关闭（与 layout_speed 同款交互），关闭时把当前百分比落盘。
         layout_volume.setOnClickListener { hideVolumePanel.run() }
-        applyVolumeGain()
+        stopObservingVolume?.invoke()
+        stopObservingVolume = AppVolume.observe { percent ->
+            if (!destroyed) {
+                volumeGainPercent = percent
+                syncVolumePanel()
+                applyVolumeGain()
+            }
+        }
     }
 
-    /** 面板上的百分比文案。先内联，等文案统一进 strings.xml 后再换资源。 */
+    /** 百分比是应用音量档位，不是系统媒体音量。 */
     private fun volumePercentText(percent: Int): CharSequence =
-        UiText.fmt(UiText.of("%1\$s%%"), percent)
+        getString(R.string.text_app_volume_percent, percent)
 
     /** 把 [volumeGainPercent] 同步到滑条/文字（打开面板、静音救回、初始化都走这里）。 */
     private fun syncVolumePanel() {
@@ -4870,7 +4859,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     /**
      * 把百分比增益同时打到两路音频上。
      *
-     * ijk 的 `setVolume` 是解码后的采样级线性乘算（0.0~1.0），与系统媒体音量是两层：
+     * `setVolume` 设置播放器的线性增益（0.0~1.0），滑条通过对数曲线换算，与系统媒体音量是两层：
      * 系统音量决定整机声音大小，这里决定播放器自己的输出电平，最终是两者相乘。它只对**当前播放器实例**
      * 生效：换清晰度/切 P/出错重试都会重建 IjkMediaPlayer（见 [retryAfterPlayerError]），所以
      * onPrepared 里必须再调一次（见 [onPrepared] 末尾）。
@@ -4943,6 +4932,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
                         player.seekTo(video_now)
                         Logu.d("AudioTrack", "起播前对齐音轨到 $video_now")
                     }
+                    val gain = AppVolume.gain()
+                    player.setVolume(gain, gain)
                     player.start()
                     externalAudioRunning = true
                     // 刚 seek/起播，压住 800ms 漂移校正窗口（与 seekToVideo 同一个常量）
@@ -4956,16 +4947,16 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         }
     }
 
-    /** 落盘当前百分比。拖动过程中不写，松手/关闭面板时各写一次。 */
+    /** 异步落盘，所有内置播放器共用同一个应用音量。 */
     private fun persistVolumeGain() {
-        SharedPreferencesUtil.putInt(PlayerVolumePolicy.KEY_GAIN_PERCENT, volumeGainPercent)
+        AppVolume.setPercent(volumeGainPercent)
         audioDiagLog("gain-saved")
     }
 
     /**
      * 长按音量 +/- 打开无极调音滑条。
      *
-     * 短按仍调系统音量（见 [changeVolume]）。面板不会常驻：4s 无操作或松手 1.2s 后收起，
+     * 短按逐档调应用音量（见 [changeVolume]）。面板不会常驻：4s 无操作或松手 1.2s 后收起，
      * 手表屏幕小，弹层挡画面。
      */
     private fun showVolumePanel() {
@@ -5549,6 +5540,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     }
 
     override fun onDestroy() {
+        stopObservingVolume?.invoke()
+        stopObservingVolume = null
         // 无条件清理：系统因内存压力/"不保留活动"销毁本页时 isFinishing == false，
         // 旧代码在此提前 return 会跳过 ijkPlayer/Timer/WebSocket/EventBus 的全部释放，
         // 泄漏的回调还会继续操作已销毁的 Activity。用 destroyed 标志防止重复释放。
@@ -7492,6 +7485,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
             // 旧写法先 start() 再等 onPrepared 末尾的 applyVolumeGain()，这一段窗口里
             // 静音用户会听到一下声音（真实反馈就是"拖完响一小会"的同类窗口）。
             player.setVolume(gain, gain)
+            player.setOnSeekCompleteListener { preparedPlayer ->
+                if (!destroyed && audioPlayer === preparedPlayer) {
+                    val currentGain = AppVolume.gain()
+                    preparedPlayer.setVolume(currentGain, currentGain)
+                }
+            }
             player.setOnErrorListener { failedPlayer, what, extra ->
                 if (audioPlayer === failedPlayer) {
                     Logu.e("AudioTrack", "外部音频播放失败：$what/$extra")
@@ -7509,6 +7508,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
             // #41：静音（软件增益 0% 或系统媒体音量 0）时不要起播——外挂音轨静音期间保持暂停，
             // seek 就没有机会漏出声音；解除静音由 syncExternalAudioPlayback() 对齐位置后起播。
             if (isPlaying && !isAudiblySilent()) {
+                val currentGain = AppVolume.gain()
+                player.setVolume(currentGain, currentGain)
                 player.start()
                 externalAudioRunning = true
             }
@@ -9691,6 +9692,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         // 丢弃旧实例的迟到回调，不能让它重建外部音轨或启动新的当前播放器。
         if (destroyed || mediaPlayer !== ijkPlayer) return
 
+        volumeGainPercent = AppVolume.percent()
+        val preparedGain = PlayerVolumePolicy.percentToGain(volumeGainPercent)
+        mediaPlayer.setVolume(preparedGain, preparedGain)
         isPrepared = true
         video_all = ijkPlayer!!.duration.toInt()
 

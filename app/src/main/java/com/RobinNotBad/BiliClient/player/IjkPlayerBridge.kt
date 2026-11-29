@@ -7,6 +7,7 @@ import android.net.Uri
 import android.view.Surface
 import android.view.SurfaceHolder
 import com.RobinNotBad.BiliClient.util.NetWorkUtil
+import com.RobinNotBad.BiliClient.util.Logu
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +51,7 @@ class IjkPlayerBridge(
     private val onError: (Int, String) -> Unit = { _, _ -> }
 ) {
     private var mediaPlayer: IjkMediaPlayer? = null
+    private var stopObservingVolume: (() -> Unit)? = null
     // 注意 scope 与 job 都是 var：release() 要能真正停掉协程，又不能让实例报废
     // （ShortVideoPlayerActivity 的 onViewRecycled 会调 release()，同一个 holder 随后还会复用）
     private var scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -113,6 +115,8 @@ class IjkPlayerBridge(
             }
 
             setOnPreparedListener { mp ->
+                val gain = AppVolume.gain()
+                mp.setVolume(gain, gain)
                 val duration = mp.duration
                 val vidW = mp.videoWidth
                 val vidH = mp.videoHeight
@@ -174,6 +178,16 @@ class IjkPlayerBridge(
         }
 
         mediaPlayer = player
+        stopObservingVolume = AppVolume.observe { percent ->
+            val gain = PlayerVolumePolicy.percentToGain(percent)
+            if (mediaPlayer === player) {
+                try {
+                    player.setVolume(gain, gain)
+                } catch (e: Exception) {
+                    Logu.e("应用音量", "设置短视频增益失败：${e.message}")
+                }
+            }
+        }
         return true
     }
 
@@ -206,6 +220,9 @@ class IjkPlayerBridge(
     }
 
     fun start() {
+        // 回到预加载的旧页面也必须使用当前应用音量，不能沿用 holder 创建时的值。
+        val gain = AppVolume.gain()
+        mediaPlayer?.setVolume(gain, gain)
         mediaPlayer?.start()
         _state.update { it.copy(isPlaying = true) }
         startProgressTracking()
@@ -281,6 +298,8 @@ class IjkPlayerBridge(
     }
 
     fun release() {
+        stopObservingVolume?.invoke()
+        stopObservingVolume = null
         progressJob?.cancel()
         progressJob = null
         try {

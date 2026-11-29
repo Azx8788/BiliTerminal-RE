@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/setting_app_volume"
+        android:textStyle="bold" />
+    <TextView
+        android:id="@+id/app_volume_value"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:accessibilityLiveRegion="polite" />
+    <androidx.appcompat.widget.AppCompatSeekBar
+        android:id="@+id/app_volume_slider"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/touch_min"
+        android:contentDescription="@string/setting_app_volume"
+        android:max="100" />
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/app_volume_down"
+        style="@style/ButtonStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/btn_app_volume_down" />
+    <androidx.appcompat.widget.AppCompatButton
+        android:id="@+id/app_volume_up"
+        style="@style/ButtonStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/btn_app_volume_up" />
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/desc_app_volume"
+        android:textSize="11sp" />
+</merge>
