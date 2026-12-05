@@ -258,7 +258,9 @@ public class NetWorkUtil {
                         }
 
                         if (response.isRedirect() && location != null) {
-                            if (request.url().host().equals("b23.tv") && !isSslRedirect && (handler = request.tag(RedirectHandler.class)) != null) {
+                            // 短链域统一交给挂在 request 上的回调（b23.tv 与 bili22/23/33/2233.cn 一视同仁），
+                            // 调用方拿到 Location 后走站内路由，而不是把短链当普通页面请求回来
+                            if (DeepLinkPolicy.isShortLinkHost(request.url().host()) && !isSslRedirect && (handler = request.tag(RedirectHandler.class)) != null) {
                                 handler.handleRedirect(location);
                             } else {
                                 // 安全边界（审计 S1）：手动跟跳会把完整请求头（含登录 Cookie）带到新地址，
@@ -478,6 +480,27 @@ public class NetWorkUtil {
     }
 
     /**
+     * 用**指定账号的 Cookie** 发一次 GET，只发一次、不重试、不回写 Set-Cookie、不触发登录态钩子。
+     *
+     * 存在的理由只有一个：检测「另一条账号」还有没有效。这条链路上用现成方法都是错的：
+     * <ul>
+     *   <li>{@link #getJson(String, ArrayList)} 会把 -352 / -412 重试若干次，还会在 -101 且带
+     *       SESSDATA 时调 {@link CookieRefreshScheduler#onLoginExpired()} —— 检测的是别的账号，
+     *       却把当前登录的账号标成过期；</li>
+     *   <li>{@link #getJsonOnce(String)} 那条路会调 {@link #saveCookiesFromResponse}，别的账号响应
+     *       里的 Set-Cookie 会被合进当前账号的 SP。</li>
+     * </ul>
+     *
+     * @param url     要访问的地址
+     * @param cookies 目标账号的 Cookie 串（形如 "a=1; b=2"），只影响这次请求
+     */
+    public static JSONObject getJsonWithCookies(String url, String cookies) throws IOException, JSONException {
+        ArrayList<String> headers = new ArrayList<>(webHeaders);
+        if (headers.size() > 1) headers.set(1, cookies == null ? "" : cookies);
+        return executeJsonIsolated(url, headers);
+    }
+
+    /**
      * 从完整Cookie字符串构建游客Cookie：剔除登录相关项，保留 buvid3/buvid4/bili_ticket/_uuid 等游客身份Cookie
      *
      * @param cookieString 完整Cookie字符串（形如 "a=1; b=2"）
@@ -574,6 +597,55 @@ public class NetWorkUtil {
             requestBuilder.addHeader(headers.get(i), headers.get(i + 1));
         try (Response response = getOkHttpInstance().newCall(requestBuilder.build()).execute()) {
             saveCookiesFromResponse(response);
+            ResponseBody body = response.body();
+            if (body == null) throw new JSONException("在访问" + url + "时返回内容为空");
+            return new JSONObject(body.string());
+        }
+    }
+
+    /** 单条账号检测专用的客户端：只压总超时，连接/读写超时沿用全局实例。 */
+    private static volatile OkHttpClient isolatedClient;
+
+    private static OkHttpClient getIsolatedClient() {
+        OkHttpClient client = isolatedClient;
+        if (client == null) {
+            synchronized (NetWorkUtil.class) {
+                client = isolatedClient;
+                if (client == null) {
+                    // 全局实例的 readTimeout 是 16 秒，对「点了按钮在等结果」的检测太久了：
+                    // 宁早点报「没测出来」，也不要让人对着「检测中」干等十几秒。
+                    OkHttpClient base = getOkHttpInstance();
+                    // 隔离客户端服务的是「别的账号 / 未登录 / 隐私模式」的探测请求，它们的响应头里
+                    // 可能带 Set-Cookie。直接 newBuilder() 会把全局的 CookieSaveInterceptor 一起继承下来，
+                    // 于是那次响应照样被合并进当前账号的 Cookie（串号，审查报告 H2）——这里必须剔掉它。
+                    // 注意 OkHttp 3.12 的 Builder 只有无参 interceptors()（返回可变副本），
+                    // 没有 interceptors(List) 重载：先清空副本再按过滤结果重填，base 实例本身不受影响。
+                    OkHttpClient.Builder isolatedBuilder = base.newBuilder();
+                    List<Interceptor> isolatedInterceptors = isolatedBuilder.interceptors();
+                    isolatedInterceptors.clear();
+                    isolatedInterceptors.addAll(withoutCookieSavers(base.interceptors()));
+                    client = isolatedBuilder
+                            .callTimeout(8, TimeUnit.SECONDS)
+                            .build();
+                    isolatedClient = client;
+                }
+            }
+        }
+        return client;
+    }
+
+    /**
+     * {@link #getJsonWithCookies(String, String)} 的实现：单次直连，且**刻意不调**
+     * {@link #saveCookiesFromResponse}——这是别的账号的响应，写回会污染当前账号。
+     * 光不调还不够：{@link #getIsolatedClient()} 已经把会写 Cookie 的拦截器剔掉了，
+     * 两道一起才守得住「隔离客户端的响应不落盘」。
+     */
+    private static JSONObject executeJsonIsolated(String url, ArrayList<String> headers) throws IOException, JSONException {
+        Logu.d("get-url", url);
+        Request.Builder requestBuilder = newTaggedRequestBuilder().url(url).get();
+        for (int i = 0; i < headers.size(); i += 2)
+            requestBuilder.addHeader(headers.get(i), headers.get(i + 1));
+        try (Response response = getIsolatedClient().newCall(requestBuilder.build()).execute()) {
             ResponseBody body = response.body();
             if (body == null) throw new JSONException("在访问" + url + "时返回内容为空");
             return new JSONObject(body.string());
@@ -1140,7 +1212,32 @@ public class NetWorkUtil {
         void handleRedirect(String location);
     }
 
-    private static class CookieSaveInterceptor implements Interceptor {
+    /**
+     * 「会把响应 Cookie 写回全局」的拦截器标记。
+     *
+     * <p>{@link #getIsolatedClient()} 按这个标记把它们剔出去：隔离客户端发的是别的账号 /
+     * 未登录 / 隐私模式的请求，写回就是串号。以后新增同类拦截器只要实现这个接口，
+     * 隔离客户端会自动把它挡掉。
+     */
+    interface CookieSaver {
+    }
+
+    /**
+     * 从一份拦截器列表里剔掉所有 {@link CookieSaver}，其余（跟跳、追踪）保持原顺序。
+     *
+     * <p>纯函数，单测直接调用；不修改入参列表。
+     */
+    static List<Interceptor> withoutCookieSavers(List<Interceptor> interceptors) {
+        List<Interceptor> kept = new ArrayList<>();
+        if (interceptors == null || interceptors.isEmpty()) return kept;
+        for (Interceptor interceptor : interceptors) {
+            if (interceptor instanceof CookieSaver) continue;
+            kept.add(interceptor);
+        }
+        return kept;
+    }
+
+    private static class CookieSaveInterceptor implements Interceptor, CookieSaver {
         @NonNull
         @Override
         public Response intercept(Chain chain) throws IOException {

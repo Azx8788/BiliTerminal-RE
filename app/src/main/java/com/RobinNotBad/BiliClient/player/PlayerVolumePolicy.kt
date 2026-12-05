@@ -17,8 +17,11 @@ import kotlin.math.roundToInt
  */
 object PlayerVolumePolicy {
 
-    /** 旧版线性增益键，只用于迁移，不再写入。 */
+    /** 旧版线性增益键，只用于迁移，不再写入（新存档见 `AppVolume`）。 */
     const val KEY_GAIN_PERCENT = "player_volume_gain_percent"
+
+    /** 上游 24 dB 曲线写下的版本戳；读旧存档时用来区分「线性」与「24 dB」两套口径。 */
+    const val KEY_LEGACY_CURVE_VERSION = "player_volume_gain_curve_version"
 
     /**
      * 默认增益：100%（满格）。
@@ -40,6 +43,15 @@ object PlayerVolumePolicy {
     /** 按钮也逐档调节，避免低音量设备从静音一步跳到较大音量。 */
     const val COARSE_STEP_PERCENT = 1
 
+    /** 1% 档位对应的分贝跨度；1 → 10^(-3) = -60 dB。 */
+    private const val DECADES = 3.0
+
+    /** 滑条从 1 到 100 共 99 档。 */
+    private const val STEP_SPAN = (MAX_PERCENT - 1).toDouble()
+
+    /** 上游 24 dB 曲线的动态范围，仅用于迁移旧存档。 */
+    private const val LEGACY_DYNAMIC_RANGE_DB = 24.0
+
     /** 把任意整数百分比钳到 [MIN_PERCENT]..[MAX_PERCENT]。 */
     fun clampPercent(percent: Int): Int = percent.coerceIn(MIN_PERCENT, MAX_PERCENT)
 
@@ -52,8 +64,8 @@ object PlayerVolumePolicy {
     /** 1 → 0.001（-60 dB），100 → 1.0；0 单独处理为精确静音。 */
     fun percentToGain(percent: Int): Float {
         val value = clampPercent(percent)
-        if (value == 0) return 0f
-        return 10.0.pow((value - MAX_PERCENT) * 3.0 / 99.0).toFloat()
+        if (value == MIN_PERCENT) return 0f
+        return 10.0.pow((value - MAX_PERCENT) * DECADES / STEP_SPAN).toFloat()
     }
 
     /**
@@ -63,13 +75,37 @@ object PlayerVolumePolicy {
     fun gainToPercent(gain: Float): Int {
         if (gain.isNaN() || gain < percentToGain(1)) return 0
         if (gain >= 1f) return MAX_PERCENT
-        var percent = floor(MAX_PERCENT + log10(gain.toDouble()) * 33.0).toInt().coerceIn(1, MAX_PERCENT)
+        // +1e-6 抵消 Float/Double 的末位误差：percentToGain(2) 反解回来必须还是 2，不能掉到 1。
+        var percent = floor(MAX_PERCENT + log10(gain.toDouble()) * STEP_SPAN / DECADES + 1e-6)
+            .toInt().coerceIn(1, MAX_PERCENT)
         // 浮点舍入不能让「向下取整」反而超过原增益。
         while (percent > 0 && percentToGain(percent) > gain) percent--
         return percent
     }
 
+    /**
+     * 旧线性曲线（`百分比/100`）→ 当前曲线的档位，保证不更响。
+     *
+     * 旧实现把百分比直接当采样幅度，1% 一档只有 0.45 dB，用户会以为按键没反应（#326）。
+     * 迁移按响度换算后向下取整：宁可略轻一点，也不能让升级后的第一声突然变大。
+     */
     fun fromLegacyPercent(percent: Int): Int = gainToPercent(clampPercent(percent) / 100f)
+
+    /**
+     * 上游 24 dB 曲线 → 当前 -60 dB 曲线，保持响度不增。
+     *
+     * 26.11.30 上游把线性曲线改成 24 dB 分贝曲线，并把版本戳写成 2。随后切到本分支的用户，
+     * 存档里是 24 dB 口径的百分比；若按线性迁移会算响 6 dB 左右，所以必须先还原成增益再取档。
+     */
+    fun fromLegacyDbCurvePercent(percent: Int): Int {
+        val legacy = clampPercent(percent)
+        if (legacy == MIN_PERCENT) return MIN_PERCENT
+        if (legacy == MAX_PERCENT) return MAX_PERCENT
+        val gain = 10.0.pow(
+            -LEGACY_DYNAMIC_RANGE_DB * (MAX_PERCENT - legacy) / MAX_PERCENT / 20.0
+        ).toFloat()
+        return gainToPercent(gain)
+    }
 
     /** 步长钳制：0 或负数步长会退化成 [FINE_STEP_PERCENT]，避免「按了没反应」。 */
     fun coerceStep(step: Int): Int = step.coerceIn(FINE_STEP_PERCENT, MAX_PERCENT)
@@ -120,5 +156,25 @@ object PlayerVolumePolicy {
     fun streamPercent(current: Int, max: Int): Int {
         if (max <= 0) return MIN_PERCENT
         return clampPercent((current.toFloat() / max * MAX_PERCENT).roundToInt())
+    }
+
+    /**
+     * 系统音量写入被 ROM 吞掉、改用 App 内增益补偿时，按「不叠加应用增益」的两层模式
+     * 计算补偿的**起算百分比**（控制台 #373）。
+     *
+     * 用户按音量键时看到的是「系统档位换算出来的百分比」（[streamPercent] 的回显值），
+     * 所以补偿必须从同一个数起算：从别处起算，用户看到的 87% 与听到的响度就对不上。
+     *
+     * 两个退化情形退回 [fallbackPercent]（存档里的 App 增益），它们都没有可换算的档位可依：
+     * [maxStream] 非法（个别设备的 STREAM_MUSIC 返回 0）；[appliedStream] 为 0（系统那头已静音，
+     * 这时改 App 增益也发不出声）。
+     *
+     * 注意：本分支的短视频系统音量模式**仍叠加应用独立音量**，所以页面上的补偿改从
+     * `AppVolume.percent()` 起算，不走本函数；这里保留给以后切回「系统模式固定满格」时用。
+     */
+    fun blockedFallbackBase(appliedStream: Int, maxStream: Int, fallbackPercent: Int): Int {
+        if (maxStream <= 0) return clampPercent(fallbackPercent)
+        val shown = streamPercent(appliedStream, maxStream)
+        return if (shown <= MIN_PERCENT) clampPercent(fallbackPercent) else shown
     }
 }

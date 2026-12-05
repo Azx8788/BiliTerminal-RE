@@ -27,12 +27,14 @@ import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
+import androidx.annotation.StringRes
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentPagerAdapter
 import androidx.viewpager.widget.ViewPager
 import com.RobinNotBad.BiliClient.R
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity
 import com.RobinNotBad.BiliClient.api.DanmakuApi
+import com.RobinNotBad.BiliClient.ui.appearance.ColorScheme
 import com.RobinNotBad.BiliClient.ui.shortvideo.ShortVideoNewUi
 import com.RobinNotBad.BiliClient.model.ShortVideoItem
 import com.RobinNotBad.BiliClient.ui.widget.HighEnergyProgressBar
@@ -94,6 +96,17 @@ class ShortVideoPlayerActivity : InstanceActivity() {
     internal var isBottomControlVisible = true
 
     /**
+     * 本次进页面后，是否已经证实「系统媒体音量这条路写了不生效」（见 PageHolder.changeSystemVolume）。
+     *
+     * 少数手表 ROM 上 `setStreamVolume` 会被静默吞掉：不抛异常、读回来还是旧值，
+     * 于是提示里的百分比一直在变、声音却纹丝不动（反馈 #326 的一种可能成因）。
+     * 读回校验一旦发现写不进去就把它置为 true，本页剩下的分页也一律改走 App 内增益——
+     * 这是设备/ROM 的脾气，不该随翻页而变，否则同一页里两个视频的提示口径会打架。
+     */
+    @Volatile
+    internal var systemVolumeBlocked: Boolean = false
+
+    /**
      * 本页当前是否在前台（start 之后、stop 之前）。
      *
      * 保亮屏判据之一：只有前台才允许挂 [WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON]。
@@ -144,6 +157,14 @@ class ShortVideoPlayerActivity : InstanceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_short_video_player)
+
+        // 外壳根布局在 XML 里铺了纯黑（替视频流页压住窗口底色）。开了全局「背景图 / 弥散光晕」时
+        // 这两样都画在窗口(DecorView)这一层（见 ColorScheme.applyWindowTheme），这层黑会把它们整块
+        // 盖住——右滑进去的详情页因此只剩纯色、看不到贴图。有窗口背景时退回透明；没开时保持原样。
+        // 短视频流第 0 页自己有黑底（fragment_short_video_feed），观感不受影响。
+        if (ColorScheme.hasWindowBackdrop()) {
+            findViewById<View>(R.id.short_video_root).background = null
+        }
 
         val metrics = DisplayMetrics()
         windowManager.defaultDisplay.getMetrics(metrics)
@@ -602,6 +623,7 @@ class ShortVideoPagerAdapter(
                 buttonVideo?.setImageResource(R.drawable.btn_player_play)
                 newUi?.syncPlayback()
             }
+            // 地址已经拿到才报错（解码 / 传输），跟登录没关系：保持原文案，别把人往登录页带
             MsgUtil.showMsg(UiText.of("播放错误"))
         })
         private val playerScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -714,10 +736,11 @@ class ShortVideoPagerAdapter(
         private var hideVolumeRunnable: Runnable? = null
 
         /**
-         * 「无极调音」的软件增益百分比（0–100），与长视频共用同一个存档键。
+         * 「应用独立音量」的档位（0–100），与长视频、缓存与后台播放共用 [AppVolume] 存档。
          *
          * 短视频原先调的是**系统媒体音量**（`setStreamVolume` ±1 档），手表上只有很少几档，
          * 20% 一下跳到 33% 调不出细档；这里改走 ijk 的采样级增益，1% 一档，且与长视频手感一致。
+         * 用计算属性而不是字段：设置页、长视频与 [IjkPlayerBridge] 都可能先改存档，读时现取才不会回退旧值。
          */
         private val volumeGainPercent: Int
             get() = AppVolume.percent()
@@ -967,7 +990,8 @@ class ShortVideoPagerAdapter(
                                         if (playable !== video) currentItem = playable
                                         initPlayer(playable)
                                     } else {
-                                        MsgUtil.showMsg(activity.getString(R.string.uitext_shortvideoplayeractivity_002))
+                                        // 与 setupPlayer 同一个出口文案：只改一处会漏掉切清晰度这条路径
+                                        showPlaybackFailed(R.string.uitext_shortvideoplayeractivity_002)
                                     }
                                 }
                             }
@@ -1134,7 +1158,7 @@ class ShortVideoPagerAdapter(
          * 别的应用也一起变。每次按下都现读开关，改完即生效，不用重进页面。
          */
         internal fun changeVolume(addOrCut: Boolean) {
-            if (systemVolumeEnabled()) {
+            if (systemVolumeEnabled() && !activity.systemVolumeBlocked) {
                 changeSystemVolume(addOrCut)
                 return
             }
@@ -1142,7 +1166,14 @@ class ShortVideoPagerAdapter(
             showVolumePercent(next)
         }
 
-        /** 开关打开时走这条路：直接改系统媒体音量，一档就是系统的一档。 */
+        /**
+         * 开关打开时走这条路：直接改系统媒体音量，一档就是系统的一档。
+         *
+         * 改完必须读回校验：个别手表 ROM 会静默丢弃 `setStreamVolume`（常见于勿扰/免打扰策略生效时），
+         * 不抛异常、也不改音量。这时如果照旧显示新百分比，用户看到的就是「提示在变、声音不变」。
+         * 读回不符就把本页钉在 App 内增益模式（[ShortVideoPlayerActivity.systemVolumeBlocked]），并按一档粗调把增益调一级，
+         * 让这次按键当下就有变化——首按生效，不用再点一次。
+         */
         private fun changeSystemVolume(addOrCut: Boolean) {
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             if (max <= 0) return
@@ -1151,14 +1182,33 @@ class ShortVideoPagerAdapter(
             if (next != current) {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
             }
-            showVolumePercent(PlayerVolumePolicy.streamPercent(next, max))
+            val applied = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (next != current && applied != next) {
+                Log.w(
+                    "ShortVideoVolume",
+                    "系统媒体音量写入无效：目标 $next / $max，读回 $applied；本页改用 App 内增益"
+                )
+                activity.systemVolumeBlocked = true
+                // 本分支的系统音量模式仍叠加应用独立音量，所以补偿必须从 App 档位起算：
+                // 从系统档位换算值（比如 87%）起算会把它当成 App 档位落盘，声音一下抬高十几 dB。
+                // 改走应用增益后提示条也切到 App 口径，避免两个标度混着显示（#373）。
+                val gainPercent = AppVolume.step(if (addOrCut) 1 else -1)
+                applyVolumeGain(gainPercent)
+                showVolumePercent(gainPercent)
+                return
+            }
+            showVolumePercent(PlayerVolumePolicy.streamPercent(applied, max))
         }
 
         /** 音量提示条：显示 3 秒后自动收起（两种模式共用）。 */
         private fun showVolumePercent(percent: Int) {
             showSound?.visibility = View.VISIBLE
             showSound?.text = activity.getString(
-                if (systemVolumeEnabled()) R.string.player_port_volume_percent else R.string.text_app_volume_percent,
+                if (systemVolumeEnabled() && !activity.systemVolumeBlocked) {
+                    R.string.player_port_volume_percent
+                } else {
+                    R.string.text_app_volume_percent
+                },
                 percent
             )
             hideVolumeRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -1177,7 +1227,7 @@ class ShortVideoPagerAdapter(
          * App 增益模式读的是存档的增益值。显示时按当前模式取，与按下音量键的实际效果一致。
          */
         internal fun volumePercent(): Int {
-            if (systemVolumeEnabled()) {
+            if (systemVolumeEnabled() && !activity.systemVolumeBlocked) {
                 val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 if (max <= 0) return 0
                 return PlayerVolumePolicy.streamPercent(
@@ -1187,11 +1237,32 @@ class ShortVideoPagerAdapter(
             return volumeGainPercent
         }
 
+        /**
+         * 把 [percent] 打到当前播放器的软件增益上。**只动播放器，不改存档。**
+         *
+         * 存档统一由 [AppVolume] 管：系统音量模式只改变「音量键调哪一层」，
+         * 应用独立音量仍按用户设定的档位衰减，不会被重置成满格（本分支的既定口径）。
+         */
+        private fun applyVolumeGain(percent: Int) {
+            val gain = PlayerVolumePolicy.percentToGain(percent)
+            playerBridge.setVolume(gain, gain)
+        }
+
+        /**
+         * 幂等补发当前增益：每次「真正开始出声」之后调一次。
+         *
+         * [IjkPlayerBridge.setVolume] 对「播放器还没建好」是静默空操作，也没有补发机制：只要
+         * onPrepared 那一次没打上（四个分页 holder 常驻、prepared 回调与切页交错时就会发生），
+         * 增益就停在 ijk 默认的 1.0（满格）。代价只是一次采样增益写入，重复调用无害。
+         */
+        private fun reapplyVolumeGain() {
+            applyVolumeGain(volumeGainPercent)
+        }
+
         /** 起播时把存档增益打到新播放器上（每个分页 holder 各自一份播放器）。 */
         private fun applyStoredVolumeGain() {
-            // 即使按钮选择了控制系统音量，应用独立音量也不能被重置为满格。
-            val gain = AppVolume.gain()
-            playerBridge.setVolume(gain, gain)
+            // 存档即用户意图，任何模式下都读回来并下发；系统音量模式不重置应用衰减。
+            applyVolumeGain(volumeGainPercent)
         }
 
         /**
@@ -1304,6 +1375,25 @@ class ShortVideoPagerAdapter(
             hideBottomRunnable = null
         }
 
+        /**
+         * 取流失败的提示文案（反馈 #306）。
+         *
+         * 未登录时取流接口会回 -400（那份日志里 `csrf 为空` 刷了几十行），界面只表现为
+         * 「加载视频失败」，用户无从下手。所以只在**取不到流**这条路径上把未登录的人指到登录，
+         * 已登录时保持原文案不变；播放器报错（解码 / 传输失败）与登录无关，不走这里。
+         *
+         * 已知局限：只看本地 mid，cookie 已过期但 mid 还在的人仍会看到原文案——要区分这种情况，
+         * 得先让接口层把 -400 这类错误码透上来。
+         */
+        private fun showPlaybackFailed(@StringRes loggedInTextRes: Int) {
+            val loggedIn = SharedPreferencesUtil.getLong(SharedPreferencesUtil.mid, 0L) != 0L
+            MsgUtil.showMsg(
+                activity.getString(
+                    if (loggedIn) loggedInTextRes else R.string.uitext_shortvideoplayeractivity_005
+                )
+            )
+        }
+
         fun setupPlayer() {
             val item = currentItem ?: return
             if (item.videoUrl.isEmpty()) {
@@ -1326,7 +1416,8 @@ class ShortVideoPagerAdapter(
                             // 这一页根本没起来：isPlaying 是「保持亮屏」的判据，
                             // 留着上一次的 true 会让窗口挂着 KEEP_SCREEN_ON 却什么都没有。
                             isPlaying = false
-                            MsgUtil.showMsg(UiText.of("加载视频失败"))
+                            // 取不到流最常见的失败原因是未登录，提示要把人指到登录（反馈 #306）
+                            showPlaybackFailed(R.string.uitext_shortvideoplayeractivity_002)
                         }
                     }
                 }
@@ -1818,6 +1909,8 @@ class ShortVideoPagerAdapter(
             // 直接 start() 只会播出声音、画面停在黑帧（反馈 #167）
             ensureSurfaceReady()
             playerBridge.start()
+            // 每次真正开始出声都补发一次增益：setVolume 打在没有播放器实例时是空操作（#373）
+            reapplyVolumeGain()
             isPlaying = true
             newUi?.syncPlayback()
             buttonVideo?.setImageResource(R.drawable.btn_player_pause)
@@ -1857,6 +1950,8 @@ class ShortVideoPagerAdapter(
                     danmakuManager?.seekTo(0)
                 }
                 playerBridge.start()
+                // 回滑回来 / 回前台续播也补发一次：播放器可能在这期间被重建过，增益会是满格（#373）
+                reapplyVolumeGain()
                 isPlaying = true
                 buttonVideo?.setImageResource(R.drawable.btn_player_pause)
                 playIcon.visibility = View.GONE
@@ -1876,6 +1971,7 @@ class ShortVideoPagerAdapter(
                 ensureSurfaceReady()
                 if (isPrepared && !isPlaying) {
                     playerBridge.start()
+                    reapplyVolumeGain()
                     isPlaying = true
                     buttonVideo?.setImageResource(R.drawable.btn_player_pause)
                     playIcon.visibility = View.GONE

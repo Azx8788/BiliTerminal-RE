@@ -52,6 +52,20 @@
         android:name="android.permission.READ_PHONE_STATE"
         tools:node="remove" />
 
+    <!--
+      Android 11（API 30）起包可见性默认收紧：不在清单里声明 queries，queryIntentActivities()
+      只看得见自己。本应用有两处「挑一个别的应用来打开网页」的判断（util/DeepLinkDispatcher 的
+      openExternally、私有功能里的同类逻辑），不声明就恒返回空 —— 表现为「没有找到能打开网页的应用」。
+      targetSdk 已经是 34，所以这段是必需的，不是可选优化。
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:name=".BiliTerminal"
         android:allowBackup="false"
@@ -222,16 +236,43 @@
                     android:host="*.bilibili.com"
                     android:scheme="http" />
                 <data
-                    android:host="b23.tv"
-                    android:scheme="http" />
-                <data
                     android:host="bilibili.com"
                     android:scheme="https" />
                 <data
                     android:host="*.bilibili.com"
                     android:scheme="https" />
+                <!-- 短链域：与 DeepLinkPolicy.SHORT_LINK_HOSTS 逐条对应（都是精确主机名，没有子域）。
+                     原先只有 b23.tv，官方客户端接的另外 4 个域（bili22/23/33/2233.cn）分享出来的
+                     链接在终端里点开只会落到浏览器。白名单与这里必须同改，否则放行了也路由不出来。 -->
                 <data
                     android:host="b23.tv"
+                    android:scheme="http" />
+                <data
+                    android:host="bili22.cn"
+                    android:scheme="http" />
+                <data
+                    android:host="bili23.cn"
+                    android:scheme="http" />
+                <data
+                    android:host="bili33.cn"
+                    android:scheme="http" />
+                <data
+                    android:host="bili2233.cn"
+                    android:scheme="http" />
+                <data
+                    android:host="b23.tv"
+                    android:scheme="https" />
+                <data
+                    android:host="bili22.cn"
+                    android:scheme="https" />
+                <data
+                    android:host="bili23.cn"
+                    android:scheme="https" />
+                <data
+                    android:host="bili33.cn"
+                    android:scheme="https" />
+                <data
+                    android:host="bili2233.cn"
                     android:scheme="https" />
             </intent-filter>
         </activity>
@@ -653,6 +694,13 @@
             android:exported="false"
             android:label="@string/storage_page_title"
             android:screenOrientation="locked" />
+        <!-- 文件管理器：设置页「存储路径」入口与字体选择共用一页，只被应用内部启动。
+             不导出、锁竖屏（与其它设置页一致）；标签用本页专属字符串。 -->
+        <activity
+            android:name=".activity.file.FileBrowserActivity"
+            android:exported="false"
+            android:label="@string/file_browser_title"
+            android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.TutorialManagerActivity"
             android:exported="false"
@@ -715,6 +763,12 @@
             android:exported="false"
             android:label="@string/pagename_bangumi"
             android:screenOrientation="locked" />
+        <!-- 电影分区（反馈 #291）：与番剧页同一实现，只是内容类型不同 -->
+        <activity
+            android:name=".activity.video.MovieActivity"
+            android:exported="false"
+            android:label="@string/pagename_movie"
+            android:screenOrientation="locked" />
         <activity
             android:name=".activity.video.PreciousActivity"
             android:exported="false"
@@ -759,6 +813,11 @@
             android:name=".activity.settings.login.AccountSwitchActivity"
             android:exported="false"
             android:label="@string/pagename_account_switch"
+            android:screenOrientation="locked" />
+        <activity
+            android:name=".activity.settings.login.AccountAuditActivity"
+            android:exported="false"
+            android:label="@string/pagename_account_audit"
             android:screenOrientation="locked" />
         <activity
             android:name=".activity.settings.login.CaptchaWebViewActivity"

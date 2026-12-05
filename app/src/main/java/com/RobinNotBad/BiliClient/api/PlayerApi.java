@@ -13,6 +13,7 @@ import com.RobinNotBad.BiliClient.R;
 import com.RobinNotBad.BiliClient.activity.player.PlayerActivity;
 import com.RobinNotBad.BiliClient.activity.settings.SettingPlayerChooseActivity;
 import com.RobinNotBad.BiliClient.activity.video.JumpToPlayerActivity;
+import com.RobinNotBad.BiliClient.model.BgmInfo;
 import com.RobinNotBad.BiliClient.model.DashAudioStream;
 import com.RobinNotBad.BiliClient.model.DashData;
 import com.RobinNotBad.BiliClient.model.DashVideoStream;
@@ -64,6 +65,13 @@ public class PlayerApi {
                 .setClass(context, JumpToPlayerActivity.class)
                 .putExtra("data", playerData)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // 「从指定位置起播」（AI 总结的章节跳转）：直接写 playerData.progress 没用——取流时
+        // getVideo/getBangumi 会用服务端 last_play_time 覆盖它（见 JumpToPlayerActivity#requestVideo）。
+        // 这里改走中转页已有的 resume_progress_ms 通道：它取流之后再补回 progress，
+        // 其它入口不带这个值（seekToMs=0）时行为完全不变。
+        if (playerData != null && playerData.seekToMs > 0) {
+            intent.putExtra(JumpToPlayerActivity.EXTRA_RESUME_PROGRESS_MS, playerData.seekToMs);
+        }
         context.startActivity(intent);
     }
 
@@ -678,6 +686,39 @@ public class PlayerApi {
     }
 
     /**
+     * 视频挂的背景音乐（BGM）信息，取自 x/player/wbi/v2 响应的 data.bgm_info。
+     *
+     * 字段口径见公开接口快照 bilibili-API/docs/video/player.md 的 bgm_info 小节：
+     * 没挂 BGM 的稿件这一项是 null，挂了才有 music_id / music_title / jump_url。
+     *
+     * 这是"锦上添花"的查询：任何异常（风控、未登录、网络、没有这个字段）都返回 null，
+     * 绝不打断详情页的其它内容。
+     */
+    public static BgmInfo getBgmInfo(long aid, long cid) {
+        if (aid <= 0 || cid <= 0) return null;
+        try {
+            String url = "https://api.bilibili.com/x/player/wbi/v2?aid=" + aid + "&cid=" + cid;
+            url = ConfInfoApi.signWBI(url);
+            JSONObject body = NetWorkUtil.getJson(url, NetWorkUtil.webHeaders);
+            JSONObject data = body.optJSONObject("data");
+            if (data == null) return null;
+            JSONObject bgm = data.optJSONObject("bgm_info");
+            if (bgm == null) return null;
+            String musicId = bgm.optString("music_id", "");
+            if (musicId.isEmpty()) return null;
+            BgmInfo info = new BgmInfo(
+                    musicId,
+                    bgm.optString("music_title", ""),
+                    bgm.optString("jump_url", ""));
+            Logu.d("bgm-info", "aid=" + aid + " cid=" + cid + " music_id=" + musicId);
+            return info;
+        } catch (Exception e) {
+            Logu.e("bgm-info", "取背景音乐信息失败: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 归一化续播进度。
      * last_play_time 官方文档标注为毫秒，但该字段单位并未被文档确证，
      * 因此按"明显超过视频时长"来探测秒单位；最后再挡掉越界值，
@@ -804,10 +845,22 @@ public class PlayerApi {
             intent.putExtra("bvid", playerData.bvid);
         }
         intent.putExtra("progress", playerData.progress);
+        // 「从指定位置起播」（AI 总结章节、评论区时间戳）单独走一条 extra，不与 progress 混用：
+        // progress 既可能是观看历史、也可能已被服务端 last_play_time 覆盖，播放器那边分不清来源，
+        // 没法只挑出「用户这一次明确点的位置」。显式定位要压过上面两者（包括"从上次位置播放"开关关闭时）。
+        if (playerData.seekToMs > 0) {
+            intent.putExtra("seek_to_ms", playerData.seekToMs);
+        }
         intent.putExtra("live_mode", playerData.isLive());
         // 直播的候选地址表随 Intent 一起进播放器：弱网/线路故障时播放器要能在不改请求的前提下换线路。
         if (playerData.liveUrlCandidates != null && !playerData.liveUrlCandidates.isEmpty()) {
             intent.putStringArrayListExtra("live_url_candidates", playerData.liveUrlCandidates);
+        }
+        // 点播的候选线路表（同一次 playurl 的主线路 + backup_url）也随 Intent 进播放器（反馈 #381）：
+        // 日志里连续 6 次 -10000 全落在同一台 akamai 上，而旧的重试只会「重新取流」——服务端再分配时
+        // 很容易还指回同一台。把这次取流自带的备用线路交给播放器，重试才有得换。
+        if (playerData.videoUrlCandidates != null && playerData.videoUrlCandidates.size() > 1) {
+            intent.putStringArrayListExtra("url_candidates", playerData.videoUrlCandidates);
         }
         //番剧维度必须随 Intent 一起进播放器：缺了这三个值，播放器只能按投稿视频上报，
         //服务端的观看记录与续播进度都不会更新。放在这里而不是各调用点，是为了让

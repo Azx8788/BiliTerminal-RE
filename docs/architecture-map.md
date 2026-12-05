@@ -247,7 +247,7 @@ SplashActivity（LAUNCHER，typewriter 动画）
 
 ### 3.1 菜单表（唯一导航注册点）
 
-`activity/MenuActivity.kt:45-59` 的 `btnNames` 是 `LinkedHashMap<String, Pair<标题, Class>>`，共 **15 个入口**：
+`activity/MenuActivity.kt` 的 `btnNames` 是 `LinkedHashMap<String, Pair<标题, Class>>`，共 **16 个入口**：
 
 | key | 标题 | Activity | key | 标题 | Activity |
 | --- | --- | --- | --- | --- | --- |
@@ -258,7 +258,9 @@ SplashActivity（LAUNCHER，typewriter 动画）
 | `precious` | 入站必刷 | PreciousActivity | `settings` | 设置 | SettingMainActivity |
 | `ranking` | 全站排行榜 | RankingActivity | `search` | 搜索 | SearchActivity |
 | `hotsearch` | 热搜 | HotSearchActivity | `timeline` | 时间线 | TimelineActivity |
-| `live` | 直播 | RecommendLiveActivity | | | |
+| `live` | 直播 | RecommendLiveActivity | `movie` | 电影 | MovieActivity（26.11.29 新增，反馈 #291） |
+
+`MovieActivity` 是 `BangumiActivity` 的子类，只覆写 `protected open val seasonType`（取 `BangumiIndexApi.SEASON_TYPE_MOVIE = 2`）。菜单页 `btnNames` 与启动页都只按 Class 起页、只多传一个 `from`，用子类让这两处一行都不用改，也不会出现「菜单点进电影、设成启动页却进番剧」。番剧页里与类型有关的分叉全收敛在 `seasonType` / `isMovie` / `activeTabs` 三处：页名、页签名额（电影没有「追番」页签——`api/BangumiApi.getFollowingList` 把 `type=1` 写死）、推荐排序（电影用 `ORDER_DEFAULT = "8"`，不用「最多追番」的 `"3"`）、筛选默认键（`BangumiIndexApi.defaultFilters(seasonType)` 对电影只铺 area / style_id / season_status / release_date 四组）。
 
 `MenuActivity` 是 `launchMode="singleTask"` 的独立页；用户在设置里排序/启用哪些项存在 SharedPreferences（`SharedPreferencesUtil.loadMenuEnabled()`）。
 
@@ -736,7 +738,7 @@ CenterThreadPool.supplyAsyncWithLiveData { fetch...().getOrThrow() }
 
 ### 7.4 两个视频播放器是两套独立实现（改播放前必读）
 
-**26.11.29 应用独立音量**：`player/AppVolume` 统一读写 `SettingsKeys.APP_VOLUME_PERCENT`，旧 `player_volume_gain_percent` 只读迁移；`PlayerVolumePolicy` 映射 0=静音、1~100=-60~0 dB，迁移向下取档避免升级后变响。设置页 `AppVolumeControl` 与长视频面板写同一存档；`PlayerActivity`（含外挂 MediaPlayer）和 `IjkPlayerBridge` 订阅更新，销毁时取消。长视频 `start-on-prepared=0`，起播前套增益；短视频每次 start 现读，系统音量按钮模式也不重置软件增益。新增代码仅用 API 21 及以下已有接口，不依赖 VolumeShaper 或音效服务。真机听感与 ROM 音频兼容性见 `docs/review/app-volume-android5.txt`。
+**26.11.29 应用独立音量（26.12.05 同步上游后仍以此为准）**：`player/AppVolume` 统一读写 `SettingsKeys.APP_VOLUME_PERCENT`，第一次读时把旧 `player_volume_gain_percent` 迁移进来——无版本戳按线性反解，版本戳 ≥2 按上游 24 dB 曲线反解，两条都向下取档，避免升级后变响；`PlayerVolumeStore` 已删除。`PlayerVolumePolicy` 映射 0=静音、1~100=-60~0 dB，并保留 `stepStream` / `streamPercent` / `blockedFallbackBase` 三个上游纯函数。设置页 `AppVolumeControl` 与长视频面板写同一存档；`PlayerActivity`（含外挂 MediaPlayer）、短视频 `IjkPlayerBridge` 订阅更新，销毁/回收时取消。长视频 `start-on-prepared=0`，起播前套增益；短视频每次 start 现读，系统音量按钮模式仍叠加应用增益、不重置存档。新增代码仅用 API 21 及以下已有接口，不依赖 VolumeShaper 或音效服务。真机听感与 ROM 音频兼容性见 `docs/review/app-volume-android5.txt`。
 
 工程里**没有统一的播放层**，两个播放器各写各的，共用代码只有 `player/IjkPlayerBridge.kt` 这一小块：
 
@@ -1562,13 +1564,14 @@ CenterThreadPool.supplyAsyncWithLiveData { fetch...().getOrThrow() }
 ### 7.60 「我的订阅」：collected/list 两个 id 语义 + 两种取消订阅（26.11.02 新增）
 
 - **入口与文件**：`MySpaceMenu`（key=`subscription`）→ `activity/user/subscription/SubscriptionListActivity`；合集详情 `SubSeasonDetailActivity`；接口层 `api/SubscriptionApi.java`（纯解析函数 `parseSubscribedFolders` / `parseSeasonVideos` / `parseFolderFavState` 可单测），模型 `model/SubscriptionFolder.java`。
-- **添加订阅的入口在内容页**（26.11.02 补）：`activity_simple_refresh.xml` 加了默认 `gone` 的 `subBar`（一个 `subToggle`，与 `manageBar` 同层）。别人的收藏夹页（`FavoriteVideoListActivity` 且 `readOnly`）与合集详情页（`CollectionInfoActivity`）各自点亮；自己的内容/未登录不显示。
+- **添加订阅的入口在内容页**：别人的收藏夹页（`FavoriteVideoListActivity` 且 `readOnly`）与合集详情页（`CollectionInfoActivity`）各自点亮 `activity_simple_refresh.xml` 里默认 `gone` 的 `btn_sub`。26.11.02 初版是通栏 `subBar` + `subToggle`，26.12.02 起（c7824264 / 86394d13）改为顶栏胶囊，落点统一由 `util/view/TopbarActions.kt` 的 `showPill` 负责：方屏贴时钟左边、圆屏在标题下方单独一行居中。自己的内容、未登录、拿不到 media_id / season_id 时不给入口；**状态查询失败不在此列**，见下一条。
+- **状态查不到不要藏入口**（26.12.03 修 bug）：两处 `setupSubscribeBar`（`FavoriteVideoListActivity.kt` / `CollectionInfoActivity.kt`）早期在「订阅状态查询返回码非 0」或「查询抛异常」时调 `TopbarActions.hidePill()` 把胶囊整颗置 `GONE`，当时的理由是「宁可没有入口，也不要显示状态不符的按钮」。实际后果是：`folder/info` 一返回非 0（未公开的夹、风控、token 待刷新等）或网络抖一下，顶栏就什么都没有——用户报的「订阅按钮消失」即此，两页共用这条失败路径，所以两个页面会一起没有。现在的口径：只有「自己的内容 / 未登录 / 拿不到 id」这三条**已知结论**才不给入口；查询失败时保留胶囊、退回「订阅」态并打 `Log.w("SubscribeBar", …)`，真实状态交给点击时服务端二次校验（点错最多多一次提示，不会误改别人的收藏夹）。`hidePill` 因此已无调用方，**不要再用它表示「查不到状态」**。
   - 收藏夹订阅/取消：`POST x/v3/fav/folder/fav`、`POST x/v3/fav/folder/unfav`，参数 **`media_id` + `csrf`**（不带 `platform`，与 PiliPlus 同口径）；`media_ids`（复数）是历史文档口径，只作 -400 时的回退。
   - 合集订阅/取消：`POST x/v3/fav/season/fav`、`POST x/v3/fav/season/unfav`，参数 `platform=web` + `season_id` + `csrf`。
 - **合集取消订阅前缀是 v3，PiliPlus 的常量是错的**：PiliPlus `Api.unfavSeason = '/x/fav/season/unfav'`（无 v3）实测 **HTTP 404**；正确是 `/x/v3/fav/season/unfav`（本机 2026-11-02 实测：v3 返回 -101「账号未登录」，无 v3 的 404）。`/x/v3/fav/season/fav` 同理。
 - **`space/fav/season/list` 的响应形状（实测）**：`data.info` 只有 `id/season_type/title/cover/upper/cnt_info/media_count/intro`，**没有 `fav_state`**（匿名请求；登录态未验证）；`data.medias[]` 每条 `id` 是 **avid**、还有 `bvid/duration/pubtime/upper/cnt_info`，没有 `has_more`（用 `info.media_count` 判到底）。`getSeasonFavState` 读不到 `fav_state` 时回退翻「我的订阅」前 3 页找 season，不要假设服务端一定给。
 - **`platform=web` 不能漏**：`x/v3/fav/folder/collected/list` 不带这个参数时**只返回收藏夹、不返回合集**（`bilibili-API/docs/fav/info.md:273` 明写）。`up_mid` 传自己的 mid；接口返回 `data.count/list/has_more`，**`has_more` 缺失时按「没有下一页」处理**，宁可提前停也不要无限翻。
-- **`type` 决定 id 语义，别混**：`type=11` 收藏夹，`id` 是 **media_id**（进只读的 `FavoriteVideoListActivity`，`readOnly=true`）；`type=21` 合集，`id` 是 **season_id**（走 `x/space/fav/season/list`）。**不能**拿 21 的 id 去当 aid/media_id，也不能用 `CollectionInfoActivity`（那个是 `ugc_season`，从视频 aid 反查）。
+- **`type` 决定 id 语义，别混**：`type=11` 收藏夹，`id` 是 **media_id**（进只读的 `FavoriteVideoListActivity`，`readOnly=true`）；`type=21` 合集，`id` 是 **season_id**（走 `x/space/fav/season/list`）。**不能**拿 21 的 id 去当 aid/media_id，也不能用 `CollectionInfoActivity`（那个是 `ugc_season`，从视频 aid 反查）。\n- **订阅列表里绝大多数是合集，点进去是另一套页面**（26.12.04 修 bug）：实测自己的 `collected/list` 20 条里 19 条 `type=21`、只有 1 条 `type=11`，所以用户从订阅页点进去几乎总是落在 **`SubSeasonDetailActivity`**（合集详情，`x/space/fav/season/list`），**不是** `FavoriteVideoListActivity`，也不是 `CollectionInfoActivity`。两个页面都是 `RefreshListActivity`、共用 `activity_simple_refresh.xml`，所以 `btn_sub` 一定存在，差别只在谁调了 `TopbarActions.showPill`——合集详情页 26.12.04 之前**一次都没调**，于是顶栏空着、看起来像「已订阅按钮没了」。现在两页口径统一：`util/SubscriptionPillPolicy.kt` 的 `shouldShowPill(itemId, mid)` 决定给不给入口（只有未登录 / 拿不到 id 才不给），`isSubscribed(code, favState)` 决定「已订阅」文案（返回码非 0 一律当未订阅、但胶囊保留）。新增合集页入口时照 `SubSeasonDetailActivity.setupSubscribeBar()` 抄，别再各写一套判断。
 - **两种取消订阅端点不同**：收藏夹 `POST x/v3/fav/folder/unfav`（`media_id`+`csrf`）、合集 `POST x/v3/fav/season/unfav`（`platform=web`+`season_id`+`csrf`）。**参数名有历史分歧**：Web 文档写 `media_ids`（复数），PiliPlus 实现发 `media_id`（单数）——`SubscriptionApi.cancelFolderSubscription` 主发单数，**只有返回 -400 才用复数重试一次**，不要无脑双发。
 - **`state==1` 必须拦**：失效条目压暗，点击只提示、不发详情请求（否则整页白屏/404）。点击判定放在 Activity，不在 adapter 里发网络。
 - **空列表必须判到底**：`SubSeasonDetailActivity.isEnd()` 里「本页不满 20 条」的退化判据对 `size==0` 不成立（`0 % 20 == 0`），必须显式 `size == 0` 返回 true，否则滚动监听会无限翻页。
@@ -1587,7 +1590,7 @@ CenterThreadPool.supplyAsyncWithLiveData { fetch...().getOrThrow() }
 - **只重绘一条**：`notifyVideoSelectionChanged(videoIndex)` / `notifyFolderSelectionChanged(folderIndex)` 在 `flatItems` 里反查扁平位置再 `notifyItemChanged`，**别整体 `notifyDataSetChanged()`**——封面走 `DiskCacheStrategy.NONE`，整体重绑会让每勾一下都把整屏封面重读一遍，手表上肉眼可见地闪。
 - **多选态覆盖点按语义**：进入多选后 `CacheListAdapter` 里点条目 / 长按条目都调 `onVideoToggle` / `onFolderToggle` 并直接 `return`，不再播放、不进文件夹、不弹单条菜单。**这覆盖了「缓存页点了就播」的固定口径**（§7.43 的 `cacheClickAction`，功能一只决定播单条还是整夹），是刻意的：多选态下点一下就该是勾选。
 - **菜单按选中内容分四类**：全视频（未分类区）删除视频 / 更新弹幕 / 添加到文件夹；全视频（文件夹内）删除视频 / 更新弹幕 / 移出文件夹；全文件夹拆散文件夹；**文件夹与视频混选不弹菜单**，只提示「文件夹和视频不能一起操作，先取消一种」。菜单走 `TerminalDialog.menu`，标题「已选 N 项」；一条没勾时「操作」半透明 + 提示「先选几条吧~」。单条专属操作（重命名文件夹 / 切换清晰度 / 查看详情）不进批量菜单。
-- **批量动作共用单条实现**：`LocalListActivity` 把单条删除抽成 `deleteVideoFiles(video)`、更新弹幕抽成 `updateDanmakuFor(video)`，单条菜单与批量都调它们——保留了原口径：路径按「扫出这条时的根」算、只删真实存在的目录、**只有真删掉才 `FolderManager.removeVideoFromAllFolders`**。批量执行统一在 `CenterThreadPool.run { }` 里跑，结果回主线程提示；完成顺序是**退出多选 → 刷新列表 → 提示结果**。
+- **批量动作共用单条实现**：`LocalListActivity` 把单条删除抽成 `deleteVideoFiles(video)`、更新弹幕抽成 `updateDanmakuFor(video)`，单条菜单与批量都调它们——保留了原口径：路径按「扫出这条时的根」算、只删真实存在的目录、**只有真删掉才 `FolderManager.removeVideoFromAllFolders`**。批量与单条共用页面级 `SerialTaskQueue`，由 `CenterThreadPool` 的 IO 执行器承托，首载、扫描、删除及文件夹写入在同页串行；重复刷新合并且删除不会被合并或丢弃。结果回主线程提示；完成顺序是**退出多选 → 刷新列表 → 提示结果**。26.11.30 起两页在 `onDestroy` 关闭队列：已入队普通任务继续，未开始的刷新丢弃，所有 UI 回填先判 `isFinishing || isDestroyed`；`LocalListActivity` 交给适配器的列表是扫描结果的副本，避免后台下一轮清空正在显示的列表。
 - **返回键先退多选**：`onBackPressed` 在多选态只 `exitSelectionMode()`、不走 `super`；文件夹页里同样先退多选，再按一次才 `finish()`。文件夹页有改动时 `finish()` 才 `setResult(RESULT_OK)`，缓存页据此决定要不要重扫——**不要无条件 `refresh()`**，那会把整表重绑一遍，等于把「退出卡顿」换个地方复现。置脏只走**真正改数据**的路径：夹内删除 / 移出 / 移动到文件夹，以及外部入口 `refreshAfterExternalChange()`（`DownloadService.refreshLocalList`、`LocalPageChooseActivity` 删分 P 后通知）；下拉刷新 / `onResume` 换根目录走普通 `refresh()`，不置脏。
 - **切栏目要收整条链**：`MenuActivity.killAndJump` 只 finish「最近实例」（`BiliTerminal.getInstanceActivityOnTop()`），顶层是文件夹页时会把缓存页留在栈里。判定收进 `LocalListActivity.finishLocalCacheChain(top)`（顶层是 `LocalFolderActivity` 就连 `cachePageRef` 那层一起 `finish()` 并返回 true；否则调用方按单层处理），**`MenuActivity` 不要自己判断 `isFolderPage`**。文件夹页 `onDestroy` 归还「最近实例」前必须确认 `getInstanceActivityOnTop() === this`——切栏目 / `recreate()` 时新页面已先登记自己，无条件写回会把新页面顶掉。起夹页的 Intent 还要透传缓存页的 `from`（菜单页名与 `killAndJump` 的 `name != from` 都依赖它）。
 - **进夹先按记录过滤目录，不再是全根重扫（26.11.11 起，反馈 #211）**：文件夹页 `onCreate` 仍走与缓存页同一套 `loadData()`，但先由 `folderScanTitles(root)`（`LocalListActivity.kt:773`）把 `.folders_info.json` 里属于本夹的标题收成白名单，只 stat 这些目录（记录为空或一条都没命中时退回全量扫，宁可慢也不显示空夹）。**旧的「进夹全根扫」只对缓存根页成立**，别再按它估性能。没有改成「只扫目标目录」是因为 `VideoFolder.videoTitles` 里的标题与磁盘目录名可能不一致（下载侧清洗过），按标题拼路径会漏条目；要优化得先保证下载侧写入的标题与目录名一一对应。
@@ -1696,6 +1699,7 @@ CenterThreadPool.supplyAsyncWithLiveData { fetch...().getOrThrow() }
 - **打开消息页不再把角标清零**（`activity/message/MessageActivity.kt`）：以前 `loadSessions` 回主线程无条件 `putInt(MESSAGE_UPDATE_NUM, 0)`，而 `util/MessageUnreadRefresh.kt` 回菜单又按服务端真值（`MessageApi.checkMessageUnread() + checkPrivateMsgUnread()`）刷回来，于是私信还有未读时角标反复闪。现在只写回 `MessageApi.checkPrivateMsgUnread()`（与刷新器的私信口径同源），查询失败（返回 -1）不写、保留原值，只有它 `== 0` 时才 `MsgNotifier.cancel()`。
 - **系统会话只能读**：`activity/message/PrivateMsgActivity.kt` 靠 intent 额外参数 `EXTRA_SYSTEM_NAME`（键 `system_name`）判定，命中则 `setPageName(账号名)` + 隐藏「写私信」按钮 + 不弹私信拦截提示（合成 id 发不出去，也没有主页可看）；`activity/message/ChooseFriendActivity.kt` 是「发私信」候选列表，要自己滤掉 `isSystem()`。
 - **头像与昵称的回落**：系统会话没有用户卡，适配器用 `accountName` / `accountAvatar`，为空时回落 `R.mipmap.akari` 与「B站官方消息」（`uitext_privatemsgsessionsadapter_011`）——**新文案必须同时进 `values/strings.xml` 与 `util/UiText.kt` 的 MAP**，只加 strings.xml 界面会显示原文。
+- **系统会话的 `update_ack` 是有效的——别按 `isSystemSession` 跳过（26.11.30 实测，证伪旧结论）**：网页端对「社区中心」（`talker_id` 尾号 …964）与「服务通知」（…965）这两个合成 id 发的 `session_svr/update_ack`（`session_type=1`、`ack_seqno` 就是会话自己的 `max_seqno`）都返回 `code:0`。`activity/message/PrivateMsgActivity.kt` 的 `ackTo()` 因此只保留「`seqno <= 0`」与「关掉私信自动已读」两道闸；`adapter/message/PrivateMsgSessionsAdapter.kt` 的长按菜单也给系统会话留「标为已读」——但它只有这一项（置顶/免打扰/聊天设置/主页都只支持真实用户会话，删除会话还会让官方消息彻底没入口），所以 `showSessionMenu()` 返回 `Boolean`、危险项下标在拼标签时记下，不能再按 `labels.size - 1` 硬算。
 - **仍未解决（本轮没动）**：`api/MessageApi.java:124` 的 `checkPrivateMsgUnread()` 把 `dustbin_unread` / `dustbin_push_msg` 也累加进角标，但 `get_sessions` 不带 `show_dustbin`、App 里没有拦截区入口，这部分未读**仍可能消不掉**。
 
 ### 7.73 转发 / 分享面板：一处组件、两种结果码、顶栏按钮的锚点（26.11.23 新增）
@@ -1742,6 +1746,160 @@ CenterThreadPool.supplyAsyncWithLiveData { fetch...().getOrThrow() }
 - **选集行右侧的时长是同一个布局的两用**：`res/layout/cell_choose.xml` 里 `@+id/text_page_duration` 默认 `gone`，只有 `PageChooseAdapter` 传了 `durationList` 才显示；这个布局还被搜索建议、搜索历史、清晰度选择、`ListChooseActivity` 复用，它们不赋值就保持隐藏——别在布局里给它默认文字。
 - **在线多 P 的每集时长原本被解析层丢掉**：`api/VideoInfoApi.java` 解析 `data.pages[]` 时只取 `part` / `cid`；26.11.29 起多取一个 `duration` 进 `VideoInfo.pageDurations`（与 `pagenames` / `cids` 同下标，单 P 也有一项）。**新增 `VideoInfo` 字段必须同时改三处**：Parcel 构造函数、`writeToParcel`（追加在 `collection` 之后，不能插在中间）、`slimForTransfer()`（页面间传递走的是它）。
 - **缓存多 P 删掉一集后时长表要跟着删**：`LocalPageChooseActivity` 的 `pageDurations` 与 `pageList` 同下标，删除分支里重建 `pageMediaFiles` 之后要 `pageDurations.removeAt(position)`，否则后面每一集的时长都对错行。
+- **详情到卡片也要透传时长（26.12.01）**：`VideoInfo.duration` 是 `StringUtil.toTime` 已经格式化的文本，不是秒数；`VideoInfo.toCard()` 用 `DurationText.parse` 转成秒给转发预览，合集详情的每集 `arc` 也走同一转换，但保留该页隐藏 UP 主的旧行为。赞 / 回复 / @ 消息只从已有 item 读 `DurationText.secondsOf`，不逐条请求视频详情；公开消息快照通常只有 uri / 标题 / 封面，取不到仍为 0，不能承诺每张消息卡都有角标。
+
+### 7.79 视频详情页的背景音乐入口：数据只在 player/wbi/v2 里，标题不保证是裸歌名（26.11.29 新增）
+
+- **`data.bgm_info` 只在 `x/player/wbi/v2` 的响应里**（`api/PlayerApi.java` 的 `getBgmInfo`），没挂 BGM 的稿件这一项是 `null`。注意 `getLastPlayProgress`（同文件）打的是同一支接口，却只取 `last_play_time` / `last_play_cid`，**把 bgm_info 丢掉了**——详情页预取那一次拿不到它，入口只能自己再查一次（`VideoInfoFragment.loadMusicEntry`）。将来想把两者合成一次请求，要改 `getLastPlayProgress` 的返回结构，别只在旁边多加一个调用。
+- **`music_title` 不保证是裸歌名**：线上可能是 `发现《歌名》` 整句，公开接口快照里的示例又是裸歌名。入口行自己还要套 `发现《%1$s》`，所以必须先经 `util/MusicEntryText.kt` 的 `songName()` 还原成歌名，否则会出现「发现《发现《…》》」。认不出的形态**原样返回**（宁可多显示几个字，也不要把前缀裁成半句）。
+- **多 P 只取首 P 的 cid**：`bgm_info` 是稿件级属性，与当前分 P 无关，入口用 `cids[0]` 请求一次就够。
+- **空值一律按「没有 BGM」处理**：查询异常（风控、未登录、网络）只让入口不显示，绝不在详情页弹错——`getBgmInfo` 内部 try/catch 返回 null，调用方只看 `BgmInfo.isPresent`。
+- **公开构建的点击行为**：门面 `util/OptionalFeatures.openMusicDetail()` 返回 false 时只提示一句「当前版本暂不支持查看音乐详情」，**不要**退回去打开 `jump_url` 的浏览器——那会把用户甩出应用（26.11.29 用户明确否决浏览器兜底）。
+
+### 7.80 外链补齐：判定 / 路由 / 落地三层分开，短链 5 域要三处同步（26.11.29 新增）
+
+- **三层边界别搅回去**：`util/DeepLinkPolicy.kt` 只判「这条链接收不收」（scheme + host 白名单）；`util/DeepLinkRoute.kt` 判「它指向哪个目标」（纯函数，不碰 Context / `android.net.Uri` / startActivity，所以能被 JVM 单测全覆盖）；`util/DeepLinkDispatcher.kt` 负责落地（Intent、联网反查、提示）。新增一种链接 = Route 加一条规则 + Dispatcher 加一个分支（涉及新域名再改清单与白名单），**别回到 `GetIntentActivity` 里写 switch**——26.11.29 之前正是「GetIntentActivity 判 host、LinkUrlUtil 抠最后一段路径」两套规则各写一遍，才出现 `bilibili://video/BV…` 被当非数字挡掉、`space.bilibili.com/123/video` 被拼成 `UIDvideo` 这种「代码里有分支、用户点进去啥也没有」。
+- **`DeepLinkRoute` 故意不用 `android.net.Uri`**：在 JVM 单测里它是个会抛异常的空壳，所以自己 `parse()`（拆 scheme / host / path / query，host 小写、去 userinfo / 端口 / 末尾点）。别为省事改用 Uri 再给测试加 Robolectric。
+- **`bilibili://` 的 authority 就是路径首段**：`parse` 对这种 scheme 把 host 留空、整串当 path（`bilibili://video/123` → path `/video/123`），分支看 `segments[0]`。官方对视频两种写法都发（`video/<aid>` 与 `video/BV…`），两种都得认。
+- **5 个短链域必须三处同步**：`DeepLinkPolicy.SHORT_LINK_HOSTS`（判定）、`AndroidManifest.xml` 里 `GetIntentActivity` 的 data（系统才会把链接递进来，http / https 各写一条）、`NetWorkUtil` 的重定向回调判定（旧实现写死 `host.equals("b23.tv")`，只把新域加进白名单的话系统能收、但永远解不开）。短链**只能靠服务端 3xx**（`followRedirects(false)` + `RedirectHandler` 回调里再 open 一次），服务端不返回 Location 时只能提示「暂时无法识别这个链接」。
+- **番剧三种 id 语义不同**：`/bangumi/media/md123` → media_id，直接开详情页；`/bangumi/play/ep123` → ep_id，由 `BangumiApi.getMdidFromEpid` 反查 media_id；`/bangumi/play/ss123` → season_id，必须 `getSeasonDetail(seasonId)` 换成 media_id 才能开（`SeasonMeta` 26.11.29 才补 `mediaId` / `parseSeasonDetail` 才读 `media_id`，之前拿到 season 对象也没有 media_id 字段）。开详情页走 `enterVideoDetailPage(context, mediaId, null, "media")`——`VideoInfoActivity` 在 `type=media` 下把 `aid` 当 media_id 用。
+- **`space.bilibili.com` 只认首段 mid**：`/123/video`、`/123/dynamic` 这类子路径一律忽略、进同一个用户主页。旧实现取**最后**一段（`/123/video` → `video` → 拼成 `UIDvideo`）所以全部失败；`live.bilibili.com` 同理首段即房间号。
+- **认不出就提示，不要兜底浏览器**：Route 返回 null 时提示「不支持打开该链接」，`GetIntentActivity` 传给 Dispatcher 的 `fallbackToBrowser` 固定 `false`——把用户甩到浏览器比一句提示更糟（26.11.29 裁决）。课程 / 会员购 / 小程序 / 活动 H5 / 游戏中心都属于这一类：本仓库没有对应页面，别硬造落点。
+- **`type` extra 与 data 互斥**：外部应用可能同时带 `type` extra 和 `Uri`，旧实现两个独立 `if` 会连开两页。现在的顺序是「有 type 走 handleTyped，否则 data 走 Dispatcher，最后统一 `finish()`」。
+- **新增文案要同时改两处**：`res/values/strings.xml` 与 `UiText.MAP`。`UiText.of("…")` 只对 MAP 里登记过的字面量查表，漏登记就静默原样输出（中文硬编码进代码，违反 R17）；含格式参数的要走 `UiText.fmt`，Kotlin 里 `%1$s` 得写成 `%1\$s`（见 §7.77）。
+- **测试落在 Route 一层**：`DeepLinkRouteTest` 覆盖各站点各形态、短链规范化、非法 id、站外域与伪装域；Dispatcher 需要 Context，不进单测，靠真机点链接验（L2 项记在 `docs/review/fix-progress.md` §1）。
+- **`bilibili://browser?url=` 这层壳要拆（26.11.30）**：官方 H5 在 B 站 App 内跳站内页面一律包成 `bilibili://browser?url=<urlencode(真链接)>`，用户从官方网页里「分享 / 复制链接」拿到的常常就是它。Route 里 `"browser" -> unwrapBrowser(parsed)` 取 `url` 参数、解码、**只拆一层**再 `resolve(inner)`，壳里若还是浏览器壳一律判不认识（防构造出来的递归）；拆完照样过同一套白名单，等于没放宽任何东西。没有这一条，这类链接全部落到「不支持打开该链接」。
+- **创作玩具（toy）链接：公开构建的落点是浏览器，这是既定行为（26.11.30）**：`/toy/<slug>/index.html`（单个玩具）与 `/btoy/…`（广场 / 收藏 / 搜索）都由 `DeepLinkRoute.Target.Toy(url)` 承接，**只带原始 URL、不拆 slug**——详情页要拿整条链接去开实例。Dispatcher 先问门面 `OptionalFeatures.openToyFromUrl()`，私有实现不在场（公开构建）就用 `openExternally()` 交给系统浏览器，**不套 `fallbackToBrowser` 那个开关**：这条链接是认得的，只是没有内置页面，把用户甩到浏览器至少还能玩；与上一条「认不出就提示」不冲突，那是给**不认识**的链接定的。`openExternally()` 必须排除本应用自己（`GetIntentActivity` 注册了不带 host 限定的 http/https，直接 ACTION_VIEW 会命中自己，就是反馈 #322），做法是 `queryIntentActivities` 挑一个非本应用的处理者再 `setPackage`。
+- **玩具实例域 `bilibilitoy.com` 单独放行，且只接 `/toy/<slug>/…`（26.11.30）**：单个玩具真正跑起来的页面在实例域 `https://www.bilibilitoy.com/toy/<slug>/<id>-v<ver>/index.html`，用户从网页里复制、分享出来的多半是这一条（站内 `/toy/<slug>/` 只是外壳页）。`DeepLinkPolicy.TOY_HOSTS` 放行该域及其子域，`resolveWeb` 在进 `resolveMainSitePath` 之前先拦一道：**只有首段是 `toy` 且第二段非空才算玩具**——这个域上没有视频页、直播间，不拦的话 `/video/BV…` 会顺着主站的路径规则落到别的详情页。实例地址自带 `<id>-v<ver>`，玩具详情页不用再抓外壳页就能拿到 id。
+- **评论里的长链接会被换行折断，要拼回去再点击（26.11.30）**：真机上 UP 主评论里那条玩具链接是「`https://www.bilibili.com/toy/toytoy/index` + 换行 + `.html`」，用户从网页复制时也常出现这种折断（域名折一半、扩展名甩到下一行）。`StringUtil.URL_PATTERN` 遇到换行就停，span 只覆盖前半截，点开是个 404。现在由新增的纯函数 `util/ReplyLinkJoiner.kt` 在**逐个 URL 匹配之后**再看下一个字符：换行之后紧跟着以 `.` / `/` / `?` / `#` 开头的片段（或原 URL 以 `/` 结尾且片段里有字母数字）才拼，最多拼 3 段、每段 ≤64 字、跳过空白 ≤8、最多跨 1 个换行；**同一行的空格不拼**（否则「`https://a.com/x` 然后继续聊」会把中文吞进 URL）。要点是「**显示用原文区间、点击用拼出来的 URL**」：`LinkClickableSpan(text.substring(start, end), TYPE_WEB_URL, link.getUrl())` 的三参构造正是为此存在（以前只给前两参），span 盖住换行、显示不变。单测在 `ReplyLinkJoinerTest`（10 例），改判据先跑它。
+- **Android 11+ 包可见性：`queryIntentActivities` 没 `<queries>` 就只看得到自己（26.11.30）**：`DeepLinkDispatcher.openExternally()` 用「先 `queryIntentActivities` 挑一个非本应用的处理者、再 `setPackage`」的写法避开自命中（反馈 #322），但 targetSdk 34 下若清单没有 `<queries>`，这次查询**只会返回本应用自己**，排除自身后列表为空 → 用户看到「没有找到能打开网页的应用」。修法是在 `AndroidManifest.xml` 的 `<application>` 之外声明 `<queries>` 包住 `<intent>` 的 VIEW / BROWSABLE / `<data scheme="https" />`。**别用 `QUERY_ALL_PACKAGES`**：那等于关掉包可见性限制，上架也会被追问理由。
+
+### 7.81 搜索框长按「识别链接」：先把文本抠成 URL，再复用深链那一套（26.11.30 新增）
+
+- **这条入口以前只认 ID 与带协议的网址**：`SearchActivity.jumpToTargetId` 只调 `LinkUrlUtil.handleId`，而后者先 `parseId` 抠 BV / av / cv / uid，最后才用一条 `(https?|ftp|file)://…` 正则当链接，`handleId` 还是 `void`——抠不到就**一声不响**。于是 `bilibili://space/123`（App 自己分享出去的原生 scheme）、分享文案里省掉协议的 `b23.tv/xxx`、整段带中文的分享文案，粘进搜索框按长按全都毫无反应。
+- **多一层纯函数 `util/DeepLinkInput.kt`**：`extractLink(text)` 只回答「这段文本里第一条链接是什么」，按 `bilibili://` → `http(s)://` → 省协议域名三级找，返回**补好协议的完整 URL**。它不碰 Android API、不联网，所以 `DeepLinkInputTest` 能全量覆盖；判断指向哪个页面仍是 `DeepLinkRoute` 的事，别把路由规则搬进来。
+- **文本边界一次定死（`ENDER_CHARS`）**：空白、引号、尖括号、成对括号、中文（`\u4E00-\u9FFF`）、全角标点（`\uFF00-\uFFEF`）、CJK 标点（`\u3000-\u303F`，`【】（）` 都在这一类）都算「链接到此结束」。这样 `看这个https://b23.tv/abc好笑` 不会把中文吃进 URL，`（https://b23.tv/abc）` 断在括号处。句末的英文标点（`. , ; : ! ?` 与引号）由 `trimTail` 去掉——它们不放进 `ENDER_CHARS`，因为域名里本来就有点。
+- **省协议形态要防仿冒**：`BARE_LINK` 前面强制 `(?:^|[^A-Za-z0-9._-])`，`evilbilibili.com/video/BV…` 里的 `bilibili.com` 前面紧贴字母，判不成站内地址；`m.bilibili.com` 是合法子域，照常认。域名集合必须与 `DeepLinkPolicy` 一致（短链 5 域 + 主站 + `bilibilitoy.com`），**别在 Input 里另开一套**，否则又会出现「判定说收、识别抠不出来」。
+- **站外网址照样返回，是否进站内由调用方判**：长按入口保持既有行为——认不出的站外链接仍交系统浏览器，所以 `extractLink` 不按域名过滤 http(s)；要不要进站内路由由 `DeepLinkDispatcher` 决定。
+- **`handleId` 返回 boolean，且链接优先、裸 ID 兜底**：先 `extractLink` 拿到链接就交 Dispatcher（与外部点链接进来的入口同一套），拿不到再退回 `parseId` 的 BV / av / cv / uid 分支，各分支 `return true/false`。`SearchActivity` 在 false 时提示「这里没有可打开的链接或 ID」。**裸 BV 号必须让 `extractLink` 返回 null**，否则它会抢在 `parseId` 前面、或者被当成省协议的域名。
+- **单测在 `DeepLinkInputTest`（17 例）**：改 `ENDER_CHARS` 或 `BARE_LINK` 的判据先跑它——那里钉住了中文断句、括号、句末标点、查询串保留、大小写、分享文案、省协议、仿冒域与裸 ID 返回 null。
+
+### 7.82 背景图 / 光晕画在窗口层：页面根布局铺了不透明底色就整块盖住（26.11.30 修短视频详情页）
+
+- **机制**：`ColorScheme.applyWindowTheme` 在有背景图或光晕时 `window.setBackgroundDrawable(...)`，并把 `android.R.id.content` 的 background 置 null——这两样东西画在 **DecorView 这一层**，页面自己的布局必须「不留不透明底」才能透出来。普通视频详情页 `res/layout/fragment_video_info.xml` 根节点没有底色，所以能透；短视频右滑进去的详情页此前透不出来，是因为里面套了两层不透明底。
+- **那两层**：`res/layout/activity_short_video_player.xml` 的根 `@id/short_video_root` 是 `@android:color/black`（替视频流压住窗口底色），`res/layout/fragment_short_video_detail_page.xml` 的根 `SwipePageLayout` 是 `?attr/colorSurface`（全仓唯一用 `?attr/colorSurface` 的布局）。两层叠加，窗口贴图被整块遮死。
+- **判据统一走 `ColorScheme.hasWindowBackdrop()`**（= `BackgroundImage.isEnabled() || AmbientGlow.isEnabled()`）：别在页面里自己写 `if (BackgroundImage.isEnabled())`，否则只开光晕、没选图的用户又看不到光晕。
+- **别一刀切删底色**：`?attr/colorSurface`（浅 #FFFFFF / 深 #24242E）与窗口兜底色 `BACKGROUND`（#F8F9FC / #1B1B24）不是一个颜色，直接删会让没开背景图的人看到详情页底色变浅 / 变深；`res/values/attrs_glass.xml` 头部注释也写明弹窗等依赖 `colorSurface` 保持不透明。正确做法是**只在有窗口背景时**把底色置 null / `Color.TRANSPARENT`，没开时原样。
+- **视频流那三页保持黑底**：`fragment_short_video_feed.xml` / `fragment_short_video_page.xml` / `fragment_short_video_page_new.xml` 根节点自带 `@android:color/black`，去掉外壳那层黑之后竖屏视频页仍是黑的——只有右滑进去的详情 / 评论 / 相关推荐三页透出背景图。
+- **新增页面自检**：根布局只要写了 `android:background`，或者是 `?attr/colorSurface` / `?android:attr/colorBackground` 这类不透明色，开了背景图就看不到贴图。要铺底就按上面「有窗口背景才让路」的写法处理。
+
+### 7.84 播放器 -10000：是「这条线路没给数据」，重试必须重新取流（26.11.30）
+
+- **错误码从哪个位传来**：`IjkMediaPlayer` 出错走 `onErrorListener(what, extra)`，实测日志「错误码：-10000 附加：0」——**-10000 在 `what` 位、`extra` 是 0**（老代码把 `what` 当“错误码”打印，用户反馈里那串数字就是这么来的）。IJK 也可能把它塞进 `extra`，所以 `player/PlayerErrorPolicy.kt` 的 `classify` 两个位置都判：`what == -10000 || extra == -10000` 都归 `SOURCE_REJECTED`。判错位置的代价是文案掉进「播放器遇到了错误」，白丢「换条线路通常就能放」这条最有用的信息。
+- **-10000 不等于“没抓到链接”**：反馈里用户说「有时可以通过多次尝试播放解决」，说明地址是有的，只是发出去之后源端不回数据（脏节点 / 过期 / 被拒）。真正“没有地址”是另一回事——那种情况在 `startPrepare(url)` 就拦下了，根本不交给 IJK。
+- **拿同一条地址重建播放器没用**：`retryAfterPlayerError()` 是 `release → createIjkPlayerOrBail → setDisplay`，地址没变、节点还是同一个，重建多少次都还是失败。救法只有**重新调 `PlayerApi.getVideo` 换一次 CDN 分配**（`autoRetryAfterPlayerError`），所以重新取流前必须把这套参数补齐：`aid / cid / qn / pagenames / cids / currentPageIndex / title / mid / uploaderMid`；取回新地址后还要同步 `qnStrList / qnValueList`，否则清晰度面板还挂着旧档位。
+- **空地址会被当成本地路径**：`isOnlineVideo` 的判据是 `waitingThirdPartySource || video_url!!.contains("http")`，空串既不是 null 也不含 `http`，于是走本地分支 `setDataSource("")`，直接吃一个 -10000。开播入口已收口成 `startPrepare(url)`：空白地址只记一条轮廓日志 + 直接进引导。
+- **重试预算要能归还**：一集里报两次错就把预算扣光，后面的重试全没了；判据复用看门狗已有的「位置真的前进了 `STALL_RECOVERED_MS`」（`checkStall` 里那段），归还 `autoRetryUsed`；用户手动点「重试」也清零，否则点一下立刻又被弹回同一个弹窗。
+- **引导里不给假选项**：直播没有「换清晰度」（地址来自直播接口排好的候选表，`switchLiveCandidate()` 才是等价动作），本地文件没有换档，单档视频换档还是同一个源。入口集合由 `PlayerErrorPolicy.guideActions(isOnline, isLive, qualityCount)` 统一决定，别在 Activity 里各判一遍。
+- **诊断日志只留地址轮廓**：诊断串由 `PlayerErrorPolicy.describeContext(...)` 生成（kind / what / extra / online / live / scheme / host / 是否 PCDN / 清晰度 / 登录态），**不写 query 值、签名串、Cookie**——播放地址是带签名的临时凭据，写进日志等于把它交出去；`hostOf()` 会剥掉 userinfo 与端口。
+
+- **26.12.02 补（反馈 #381）：光「重新取流」也不够——同一次 playurl 里就有备用线路，换线要排在重新取流前面**
+- **反馈现场**：同一个视频连续 6 次 `-10000`（`kind=SOURCE_REJECTED`），诊断串里的 host 从头到尾都是 `upos-hz-mirrorakam.akamaized.net`、`qn=16`；首播 + 两次自动重试（每约 2s 一次）+ 用户手动三轮，全打在同一台。**判据：连续几次 SOURCE_REJECTED 的 host 一模一样，就说明重试逻辑没换线路**，别再往「是不是没取到地址」上查。
+- **playurl 本来就给备用线路**：DASH 的 `video[]/audio[]`、durl 的 `durl[]`、番剧分段都给 `backup_url`；`PlayerApi` 解析时已经拿到（`backupUrls`），但原先只喂下载候选，**播放器侧没有这条通道**。现在三条链路都填 `PlayerData.videoUrlCandidates`，`buildTerminalPlayerIntent` 只在 `size() > 1` 时 `putStringArrayListExtra("url_candidates", ...)`——旧 Intent 没这张表时播放器拿到空表、行为退回原样，第三方链接 / 直播等入口不受影响。
+- **阶梯**（用户口径）：第 1 次自动重试**先换备用线路**（不用再请求一次 playurl），第 2 次才**重新取流**并按「避开本次已判死的 host」挑线。选线全在 `player/PlayerLineFailoverPolicy.kt`（纯函数、可单测）：`pickNext` 跳过空串与已试项、优先非死 host、兜底未试项；`pickAfterRefetch` 跳过死 host，全命中退回 0。
+- **死 host 只在 `SOURCE_REJECTED` 时记**：`NETWORK` 类可能只是本地断网，拉黑 host 会让恢复网络后也绕开它。死 host 只在**本次播放内**有效：切 P / 切清晰度 / 跳互动节点会清空「已试集合」，但保留死 host。
+- **换线前先探测，且探测不判生死**：`Range: bytes=0-0` 各取 1 字节、超时 2.5s、最多探 2 条；**探测请求头必须与真正播放同一份**（`PlayerActivity.headersFor(url)`，`MPPrepare` 已改用它）——少一个 `Referer` 会把 403 误判成节点坏。探测失败只当「这条慢」，仍可在重新取流时被选中；只有播放器自己报 `SOURCE_REJECTED` 才进死 host 表。
+- **host 别用 `java.net.URI` 取**：playurl 直链的 query 带未转义字符时它会抛异常，于是同一台机器被判成两个 host、死线路记忆失效；`PlayerLineFailoverPolicy.hostOf` 只做字符串切分（小写、剥 userinfo 与端口）。
+
+### 7.85 软件增益：百分比 ≠ 幅度，按分贝摊开才听得出（26.11.30；26.12.05 本分支改为 -60 dB）
+
+- **症状**：短视频底栏「音量加/减」每点一次都弹「音量：N%」，数字也确实在变，声音大小却听不出来（控制台 #326），用户自然判断成「按钮坏了」。
+- **算术**：把 `percent / 100` 直接当采样幅度时，5% 一档只有 `20·log10(0.95) ≈ 0.45 dB`；手表小扬声器上人耳要 2~3 dB 才明显。所以「听不出」多半不是链路断，而是每档步子太小。
+- **本分支的口径（26.12.05 合并后）**：`PlayerVolumePolicy.percentToGain` 把 0~100 映射到 -60~0 dB——0 单独返回 `0f` 保真静音，1% = `10^(-3)`（-60 dB），每档 ≈ 0.61 dB；`gainToPercent` 是它的反函数（`100 + 33·log10(gain)`，向下取整）。低音量段比上游 24 dB 曲线细得多，代价是单按一档只动 0.61 dB，听感上很轻；快速调整走长按弹出的滑条，不在单次按键上追求「一按就听得出」。上游同期改成 24 dB + 10% 一档的方案未采用，但 `stepStream` / `streamPercent` / `blockedFallbackBase` 三个纯函数保留（见 §7.90）。
+- **原生链路本身不丢音量**：`outputs/ijk-src/ijkmedia/ijksdl/android/ijksdl_aout_android_audiotrack.c` 的 `aout_set_volume` 已挂到 `aout->set_volume`，音频线程每轮 `need_set_volume` 都调 `SDL_Android_AudioTrack_set_volume`（→ `AudioTrack.setStereoVolume`）；OpenSL 同构。怀疑「setVolume 是空实现」时先看这两处，别猜。
+- **换曲线必须迁移旧存档**：`player/AppVolume` 第一次读 `SettingsKeys.APP_VOLUME_PERCENT` 缺失时做一次迁移并写新键，之后只认新键。旧线性存档按 `20·log10(p/100)` 反解（40% → 86%，响度仍是 -8 dB）；上游 24 dB 存档看版本戳 `player_volume_gain_curve_version`（≥2 走 24 dB 反解，40% → 76%，响度仍是 -14.4 dB）。两条路都向下取整，宁可略轻也不能让升级后的第一声变大。**不要再引入第二套存储**：长视频、短视频、外挂音轨和设置页都走 `AppVolume`。
+- **另一种静默无效果**：开了「短视频音量调系统音量」后走 `AudioManager.setStreamVolume`，个别 ROM（勿扰策略生效时）会静默吞掉——不抛异常、读回还是旧值，界面却照旧显示新百分比。凡要求「响度真的变了」的入口，设完都该 `getStreamVolume` 读回校验，不符就退到 App 内增益（`ShortVideoPlayerActivity.systemVolumeBlocked`）。
+
+### 7.86 带头部的适配器：notifyItem\* 要传适配器下标，不是数据下标（26.12.01）
+
+- **症状**：推荐页下拉刷新后，新一批卡片被挤到「回到上一批」卡片（顶部行）**上方**，必须往上滚才看得见（控制台反馈 #349）；用户补充的一句是关键判据——「打开回到上一批会，关闭不会」，即**只有带顶部行时才错位**。
+- **根因**：`VideoCardAdapter` 有顶部行时 `getItemCount()` 返回 `cards + 1`、卡片从适配器第 1 项起，而页面手里拿的是 `videoCardList` 的数据下标。`RecommendActivity` 直接 `notifyItemRangeInserted(cardIndex, n)`，于是新行被插到第 0 项（顶部行之前）；RecyclerView 沿用原来可见项的锚点，观感就是列表被整体往前推了一屏。
+- **规矩**：换算收进适配器——`adapterPositionOfCard(cardIndex)` / `notifyCardsInserted(firstCardIndex, count)` / `notifyCardRemoved(cardIndex)`，纯函数本体在 `util/view/TopRowOffsetPolicy.kt`（两个方向互逆，带 JVM 单测）。**页面只报数据下标，永远不自己按 `hasTopRow` 手动加一**；以后任何 adapter 加 header / 顶部行都照此收口。
+- **刷新回顶要显式做**：范围通知不保证锚点落回顶部，刷新路径在「这批数据上屏 + 顶部行归位（`syncRestoreRow()`）」之后补一次 `scrollToPosition(0)`；**翻页路径绝不能调**，否则用户正往下滑时会被拽回顶部。
+- **一眼识别的信号**：同一个类里同时存在 `getItemCount()` 的 `+ 1` 与 `onBindViewHolder` 里的下标减一，就说明「适配器下标 ≠ 数据下标」，所有 `notifyItem\*` 调用点都要审一遍。
+
+### 7.87 收藏要按「对象类型」选接口：动态的 id 不是 cvid（26.12.01）
+
+- **症状**：图文 / 动态详情页点收藏必定「收藏失败」（控制台反馈 #348「无法收藏动态 点击收藏显示收藏失败」），而同一排的点赞、投币都正常，用户也不是未登录（未登录会先提示「还没有登录喵~」）。
+- **根因**：`x/article/favorites/add|del` 的 `id` 参数要的是**文章 cvid**（快照 `bilibili-API/docs/article/action.md`）。图文动态的 `article.id` 是动态号——`OpusApi.analyzeOldStyleDynamic` 取的是 `basic.rid_str`，`comment_type=17` 时它就是动态号。拿动态号当 cvid 传，接口只会返回失败码，于是永远弹「收藏失败」。
+- **规矩**：`adapter/article/OpusContentAdapter.kt` 里每个动作按钮都要先看 `article.commentType`——**12 = 专栏，其它 = 动态**，两条链路的接口完全不同：点赞是 `ArticleApi.like` / `OpusApi.likeOpus`，收藏是 `ArticleApi.favorite` / `OpusApi.favoriteOpus`。新增按钮照这个分流写，别直接调专栏接口（点赞早就分流了，收藏这一处漏了半年）。
+- **动态收藏的接口口径**：POST `x/community/cosmo/interface/simple_action?csrf=<csrf>`，body 为 `{"entity":{"object_id_str":"<动态号>","type":{"biz":2}},"action":3|4}`（3 = 收藏、4 = 取消收藏），解析响应的 `code`。**这条接口不在 `bilibili-API/` 公开快照里**（快照 `docs/dynamic/action.md` 只有点赞 / 删除 / 置顶），实现参照第三方开源客户端 PiliPlus 的公开代码（`lib/http/fav.dart` 的 `communityAction`、`lib/pages/article/controller.dart` 的 `onFav` 分流），与本仓库既有的 PiliPlus 对照结论一致。
+- **判据**：收藏按钮显不显示来自图文接口的 `module_stat.favorite.forbidden/hidden`（`model/Stats.java` 的 `fav_disabled`）。**用户能点到按钮却操作失败，是接口选错，不是权限、登录或风控问题**——先查这条链路上调的是哪个接口、参数要的是 cvid 还是动态号。
+
+### 7.88 APP 首页推荐流：时长藏在嵌套 player_args 里，顶层没有 duration（26.12.01）
+
+- **症状**：推荐页隔几张卡片就有一张封面右下角没有时长角标，而「视频第二级推荐页」张张都有（控制台反馈 #352「推荐见面每隔两个视频就会有一个视频右下角没有时长显示」、#351）。看着像开关没开，其实开关是全页面统一的，关掉是**全部**卡片都没有。
+- **根因**：推荐页有两个源——`activity/video/RecommendActivity.kt:269` 用 `RecommendSourcePolicy.resolve(AppRecommendApi.hasCredential())` 选一个；网页源 `api/RecommendApi.java:79-109` 拿 `x/web-interface/wbi/index/top/feed/rcmd`，卡片**顶层**自带 `duration`（数值秒）；APP 源 `api/AppRecommendApi.java:97-151` 拿竖屏 feed，条目**顶层压根没有时长**——实测快照 `bilibili-API/docs/video/recommend.md:1768-1773` 里时长在嵌套 `player_args`（`{"aid":…,"cid":…,"type":"av","duration":80}`，数值秒），另有排版好的 `cover_right_text`（`"1:20"`，同文件 :1854-1855；直播条目给的是「直播中」这类非时长文案）。`parseItems` 原先只照顶层取，取不到得 0，`adapter/video/VideoCardHolder.kt:228-244` 又判 `seconds > 0L` 才画角标，于是整张卡的角标 GONE。
+- **规矩**：时长口径统一由 `util/DurationText.kt` 的 `secondsOf(json)` 兜，现在是三级回落：顶层 `KEYS`（duration / duration_text / length）→ 嵌套 `player_args` 里的同样三个键 → 顶层 `cover_right_text` 文案（交给 `parse`，认不出的返回 0）→ 0。**调用方只递原始 JSON，不许自己读字段**；一条数据里 `duration` 是 0 不算「有值」，要继续往下回落。
+- **判据**：「隔几张才少一张」永远不是设置问题（开关是整页生效的），是取数问题——先查那个源的原始响应里时长到底在哪个字段。
+
+### 7.89 延迟 Fragment 提交要检查 isStateSaved，恢复时按锚点补渲染（26.12.01）
+
+- **症状**：短视频右侧详情 / 评论 / 推荐三页同时报 `Can not perform this action after onSaveInstanceState`（控制台 #370），子页面挂不上。
+- **根因**：`ShortVideoDetailPageFragment` 为主线程让帧而延迟调用 `commitNow()`，但延迟期间宿主可能已经 `onSaveInstanceState`；catch 只记日志，会丢掉这一次渲染。
+- **规矩**：同步提交前检查 `childFragmentManager.isStateSaved`；保存期间不提交，也不把 `renderedAid` 写成新值。锚点仍保留，由 `onResume` 的既有调度补渲染。判据统一在 `ShortVideoDetailRenderPolicy.shouldCommit`，并覆盖「恢复允许、同 aid 不重建」。
+- **不要用 `commitAllowingStateLoss` 绕过**：它会把未提交的内容丢在状态存档之外；这里已有恢复入口，延后一拍即可，不需要牺牲状态一致性。
+
+### 7.90 应用音量只有一个真相：`AppVolume`；系统音量模式只切换按键作用层（26.12.01；26.12.05 改写）
+
+- **症状**：短视频里把音量调到某档，右滑进详情页再滑回来，声音明显比调好的响，而提示条上的数值没变（控制台 #373「与调节音量数值不符」）。
+- **先排除的**：`ViewPager.onPageSelected` → `pauseForShellSwipe` / `resumeAfterShellSwipe` → `PageHolder.pause/resume` 整条往返链路**一个音量写点都没有**；`pager.offscreenPageLimit = shellAdapter.count` 让四页常驻，往返不回收 holder、不重建播放器，`onPrepared` 里那次 `applyStoredVolumeGain()` 根本不重跑。所以「变响」不是往返直接改的，是**存档已经被之前的按键改坏**，往返只是把坏值兑现出来。
+- **本分支的定案（26.12.05 合并上游后）**：`AppVolume.percent()` 既是用户意图也是唯一存档，长视频、短视频、外挂音轨与 `IjkPlayerBridge` 都读它、订阅它；**不存在「显示值 / 持久值」两套字段**。系统音量模式只改变音量键调哪一层（系统 `STREAM_MUSIC` 还是 App 增益），不会把 App 增益钉成 100，也不会在切页时重置。`PlayerVolumeStore` 已删除，不要再加回来。
+- **ROM 吞系统音量时的补偿**：`setStreamVolume` 后读回校验，不符就 `systemVolumeBlocked = true`，本次按键改调 `AppVolume` 一档，提示条同时切到「应用音量」口径。**不要按系统档位换算值给 `AppVolume` 赋值**：系统百分比与 App 档位不是一个标度，从 87% 起算会把 App 增益从 8% 一下抬到 87%，声音突然大十几 dB（这正是 #373 的另一面）。`PlayerVolumePolicy.blockedFallbackBase` 只适用于「系统模式固定满格」的两层设计，本分支页面不用它。
+- **`setVolume` 打空不留痕**：`IjkPlayerBridge.setVolume` 对 `mediaPlayer == null` 静默丢弃，且没有补发机制——onPrepared 那一次没打上就永远停在 ijk 默认 1.0（满格）。所以桥接在 `setDataSource` 时订阅 `AppVolume`、`onPrepared` 与每次 `start()` 都重读并下发，`release()` 退订；长视频则在 `onPrepared` / 解除静音 / 外部音轨恢复三处重下发。
+- **判据**：凡是「同一个字段既当显示值又当持久值」的地方，只要有一条分支按模式改了显示值，就会污染持久值——先找那条分支。
+
+### 7.91 `font_size: 0` 是「跟随默认字号」，不是 0 号字（26.12.02）
+
+- **症状**：反馈 #379「长文本动态无法显示」——动态「圓周率」的作者行、标题、收藏卡都在，**正文区一片空白**；同一 App 里其它动态、专栏正文显示正常。
+- **复现**：模拟器 `am start -a android.intent.action.VIEW -d "https://www.bilibili.com/opus/1276451820720357384"` 进 `OpusInfoActivity`，`dumpsys activity top` 里正文 `MaterialTextView app:id/textView 12,204-372,207`——**布局高度 3px**，而 13sp 在 320dpi 下约 26px。控件存在、`text` 就是那串 π，属于「内容在、画不出来」。
+- **根因**：该动态 `opus/detail` 只有一个 TEXT 段、单个 WORD 节点，`words` 长度 34307、**`font_size: 0`**。`OpusParagraph.analyzeText` 原来是 `int fontSize = word.optInt("font_size", 17); if (fontSize != 17) setSpan(new RelativeSizeSpan(fontSize / 17f))`——0 不等于 17，于是 `RelativeSizeSpan(0f)`，**每个字形 size 与 advance 都是 0**，三万多字符全塞进一行、行高约 0。B 站把 0 当作「跟随默认字号」，我们把它当成了 0 号字。
+- **规矩**：`font_size` 缺失、0、负数一律按默认字号处理，判定集中在纯函数 `OpusParagraph.fontSizeScale(int)`（`fontSize <= 0 || fontSize == FONT_SIZE_BILI_DEFAULT` → `1.0f`，否则按比例缩放）；`analyzeText` 只在 `fontScale != 1.0f` 时才挂 span。抽成纯函数是为了能在没有 Robolectric 的 JVM 单测里直接验（构造 `SpannableStringBuilder` / `RelativeSizeSpan` 会抛 `Stub!`）。
+- **顺手别踩的两个**：①这串「不可断行」的超长文本**不需要**额外截断——测量本身没问题，3px 完全由 0 号字造成；②同一节点的 `color` 常是 `var(--Ga9, #2F3238)` / `rgba(...)` 这类 CSS 变量串，现有实现只认 `#` 开头，**刻意保持忽略**（另给了 `dark_color`，只认 color 会在深色主题下把正文画成看不见）；要正确上色得按主题在 `color` / `dark_color` 之间选，属于单独一项。
+- **判据**：凡是「接口给的数值 → 直接当缩放/尺寸系数」的地方，先问一句「0 或缺失在这套数据里表示什么」。B 站正文样式字段普遍用 0 表示「不指定」，把它当真实值会得到尺寸 0 的隐形块。
+- **验证**：修复后同一控件变成 `12,204-372,43110`（高 42906px），截图可见正文正常排版；`app/src/test/java/com/RobinNotBad/BiliClient/model/OpusParagraphFontSizeTest.java` 4 例锁住 0 / 负数 / 17 / 24 四种输入。
+
+### 7.92 文章正文只有一条 TextView 通道，块级语义在适配器被拍平（26.12.02）
+
+- **症状**：图文动态 / 专栏里的标题、列表、代码、引用，看起来都是「一样大的灰字」。有序列表整块挤在一个 `TextView` 里用换行分隔，换行第二行顶到屏幕最左边；代码块没有等宽也没有底色。
+- **事实**：全仓**没有正文 WebView**（`grep WebView` 的 52 处全在 `CaptchaWebViewActivity` 登录验证码）。`app/src/main/java/com/RobinNotBad/BiliClient/adapter/article/OpusContentAdapter.kt:159-160` 除图片/分割线/投票/视频/链接卡外，**TEXT / HEADING / LIST / CODE / BLOCKQUOTE 全部 inflate 同一个 `R.layout.cell_article_textview`**。
+- **解析层其实保住了结构**：`OpusParagraph` 能区分 `para_type`（1 文字 / 2 图片 / 3 分割线 / 4 引用 / 5 列表 / 6 链接卡 / 7 代码 / 8 标题 / 99 嵌套），列表项带 `order` 与 `level`，段落带 `font_size` / `format.indent`。**丢的是「用起来」这一步**：`analyzeList` 只输出 `"N. "` / `"· "` 前缀，`item.level` 从不读取；`analyzeCode` 把 `code.content` 当普通文字返回。
+- **两个已知反例（都是「整块消失」）**：① `voteId == 0` 的链接卡在 `OpusContentAdapter.kt:462-464` 直接 `visibility = GONE`——真实数据里 `LINK_CARD_TYPE_COMMON` 与 `LINK_CARD_TYPE_EVA3_TOY` 属于此类，正文出现断口；② `TYPE_VIDEO`（:425-426）与 `TYPE_ARTICLE`（:428-429）是空实现，且没有解析器产出这两个 type（死分支）。
+- **HTML 兜底通道另有损**：`ArticleHtmlConverter` 对 `<li>` 不出符号（同一篇官方 38 个带符号项 → 我们 0 个）；代码正文在 `<pre codecontent="…">` 的**属性**里（`<code>` 是空的），读文本节点拿不到；`<figcaption>` 常为空，真图注在紧随的 `p.pgc-img-caption` 里，会被当正文段。
+- **官方网页的基线（量过，别过度设计）**：708px 一列、`p` 17px/行高 29px（1.7）、`h1` 19px + `font-weight 500`（只比正文大 2px）、`li` 17px/29px 且符号自绘、`pre` 12px 等宽浅底。**官方靠的是窄栏 + 大行高 + 弱块级强调，不是富文本。**
+- **判据**：文章型内容的补强优先做「把已有结构信息用到布局上」（行距、列表缩进、代码等宽、链接卡不消失），不要一上来引入 WebView 或富文本渲染器；任何新增留白先按 300×300 方屏与一屏圆屏算能放几行。完整审计与优先级清单见 [`docs/review/opus-article-layout-audit-2026-12-02.md`](review/opus-article-layout-audit-2026-12-02.md)。
+- **已落地（26.12.02）**：P0 三项已实施，行距按用户要求不动。①列表：`OpusParagraph.expandListParagraphs` 把 `para_type=5` 逐项拆成 `TYPE_LIST` 段落，`children` 的 level 按 `max(1, level)`、孙项 `+1`，序号取自 `listStyle`（1 有序 / 2 无序）；适配器 `withListIndent` 挂 `LeadingMarginSpan.Standard(dp2px(12*level), dp2px(12*(level+1)))` 做悬挂缩进。②代码：新布局 `cell_article_code.xml`（描边圆角卡 + HorizontalScrollView + 11sp monospace），`TYPE_CODE` 分支 `trim('\n','\r')` 后展示；代码正文一直在 `code.content`，`analyzeCode` 早就读到了，缺的只是渲染。③链接卡：`voteId == 0` 不再 `GONE`，由 `getItemViewType` 重映射成 `TYPE_LINK_CARD_TEXT`，降级为一行「卡片 · 标题」并可点开 `linkUrl`。HTML 兜底通道同时补了 `ul/ol/li` 前缀与按层缩进、`pre[codecontent]` 的代码正文（`decodeEntities` 解两遍，含 `&amp;quot;`）。设备实测见 [`docs/review/fix-progress.md`](review/fix-progress.md) 26.12.02 那条。
+
+### 7.93 默认搜索热词带「·16小时前更新」后缀：提示可以原样显示，搜索与历史不能原样用（26.12.03）
+
+- **症状**：搜索框占位词显示成「韭菜实验室·16小时前更新」，此时直接点搜索（或输入为空回车、搜索关键字取默认内容）搜的是**整串**，搜索历史里也记成整串，结果当然是空的。
+- **后缀不是我们拼的**：`SearchApi.getDefaultSearchContent()` 取 `x/web-interface/wbi/search/default` 的 `data.show_name`；这个字段是**给人看的热词**，UP 主类热词会带「·N小时前更新」尾巴（实测形态以用户截图为准：`韭菜实验室·16小时前更新`）。全仓没有任何拼接这段后缀的代码，所以修在消费处，别去想「是不是我们加了时间」。
+- **两处都在原样用**：`SearchActivity.kt:116-129` 拿到后只 `keywordInput.hint = defaultSearchContent`（这步是对的），但 `searchKeyword` 的 `var keyword = str`（`:489`）与「输入为空回落默认内容」那段（`:515-522`）都把它当关键词整段用，于是既拿去做搜索又进 `searchHistory`（`:554-583`）。
+- **清洗只削结尾**：`util/SearchKeywordCleaner.clean(text)` 的 `RECENT_UPDATE_SUFFIX` 要求「中点 + 时间 + 前 + 更新」出现在**串尾**，中点收 `U+00B7 / U+30FB / U+2022 / U+2027 / U+2219`，单位收 秒/秒钟/分/分钟/小时/天/周/星期/月/个月/年，数字与单位之间允许空格。**不要用「取最后一个中点的前面」那种粗切**：UP 主昵称本身带中点（`A·B`）、也可能以「更新」结尾，粗切会切掉真名或整串不动。
+- **占位提示保持原样**：`·16小时前更新` 对用户是「这条热词多新」的信息，只清洗真正参与搜索与历史的那一份。清洗后若为空，按「没输入内容」处理，别再拿一串时间描述去搜。
+- **单测**：`SearchKeywordCleanerTest`（11 例）钉住各时间单位、五种中点、首尾空白、昵称带中点不动、以「更新」结尾但不是时间不动、后缀不在结尾不动、整串就是后缀与空输入。
+
+### 7.94 消息里的动态条目：`subject_id` 不是 opus id，跳转目标必须从 `uri` / `native_uri` 取（26.12.03，反馈 #390）
+
+- **症状**：消息 →「回复我的」（「点赞」同样）里，来自动态的那条点「详情」进 `OpusInfoActivity` 后显示「[动态不存在]」、时间显示「1970年01月01日 08:1x」；来自视频 / 专栏的条目正常。
+- **不是没跳，是跳错了 id**：`adapter/message/NoticeHolder.kt` 的动态分支一直是 `enterDynamicDetailPage(context, message.subjectId, …)`，而 `subjectId` 在回复流取 `item.subject_id`、在点赞流取 `item.item_id`。实测那条 `business_id=11` 的条目 `subject_id = 417252076`，`uri = https://www.bilibili.com/opus/1276322555067629569`、`native_uri` 里 `enterUri = bilibili://opus/detail/1276322555067629569`——**417252076 是这条动态的评论主体 oid（`opus/detail` 回 `item.basic.comment_id_str=417252076`、`comment_type=11`），19 位那个才是 opus id**。拿 9 位旧 id 去查 `opus/detail`，服务端 `code=0` 但 `data.item` 不存在、`fallback.id="0"`，于是 `api/OpusApi.java:89-92` 判成 `TYPE_DYNAMIC_OLD_STYLE`，`:519-522` 再把 `content` 写成「[动态不存在]」、`pubTime` 留空 → 1970。
+- **同一个 `business_id` 在不同流里语义还不一致**：`x/msgfeed/reply` 里 `business_id=17`、`type=dynamic` 的条目，`subject_id` 与 `uri` 里的 opus id **同值**（这种本来就能打开）；`business_id=11`、`type=reply` 的条目就是上面那种「subject_id 是评论 oid」；`x/msgfeed/at` 里同类条目又给 `t.bilibili.com/{id}` 形状的旧 id。**所以不能按 `business_id` 决定取哪个字段，只能按链接解析。**
+- **规矩**：消息卡片的跳转目标一律先用 `util/MessageJumpTarget.resolve(uri, native_uri, subjectId, itemType, businessId)`——先解析 `uri`，认不出再解析 `native_uri`，两者都认不出才退回按 `subjectId` + `businessId` 猜（与修前口径一致）。动态评论的 `native_uri` 形如 `bilibili://comment/detail/11/{oid}/{rpid}/?…&enterUri=bilibili://opus/detail/{opus id}`，**必须先取 `enterUri` 再看路径里的数字**，否则拿到的还是 oid。绝不从链接里随手抓一个数字当 id。
+- **实现**：`api/MessageApi.java` 三个解析入口（`getLikeMsg` :204-205 / `getReplyMsg` :317-318 / `getAtMsg` :475-476）把 `uri`、`native_uri` 存进 `model/MessageCard.java:30-33` 新增的 `jumpUri` / `jumpNativeUri`；`NoticeHolder.kt:120-143` 在 `OptionalFeatures.openOptionalMessage` 之后、原有 `businessId` / `getType` 分支之前插入「链接优先」分支，认得出就跳并 `return`，认不出照旧走老逻辑——**视频、专栏、@ 的既有行为一行没变**。
+- **点赞流的 `seekReply` 必须给 -1**：点赞条目没有「第几条回复」这回事，沿用回复流的 `sourceId` / `rootId` 会让详情页滚到一条不相干的评论。
+- **单测**：`app/src/test/java/com/RobinNotBad/BiliClient/util/MessageJumpTargetTest.kt` 11 例锁住上面每一条（含最容易回归的「enterUri 压过 comment/detail 里的 oid」）。
+- **判据**：凡是「接口里有个 id 字段，就直接拿它当详情页 id」的地方，先问一句「这个 id 是哪一层的主体」。B 站消息流里 `subject_id` / `item_id` 表示「被回复 / 被点赞的那个东西的 oid」，而客户端详情页要的是`动态 id`，两者不是一回事，链接才是接口自己给的权威答案。
+- **附带**：`x/msgfeed/like` 的动态条目本机这一页没抓到样本（12 条全是 `video` / `danmu`），点赞流按同一套链接解析兜住，不额外假设字段位置。
 
 ## 8. UI 基建速查（新增页面临摹用）
 
@@ -1898,6 +2056,8 @@ setOnLoadMoreListener { page -> load(page) } // 4. page 已由基类自增，别
 ---
 
 ### 8.7 外观三模块：配色 / 卡片圆角 / 字体（26.09.11 起）
+
+**手表 M3 实验分支（26.12.03）**：七套公开主题在 `themes.xml` 中将 Material 3 的主色、容器、前景和描边角色映射到品牌配色。深浅基底由两个 `themes_base.xml` 随现有手动模式选择，紧凑字号在 `styles_m3_pages.xml` 定义。菜单和对话框从当前主题取色，播放器视频叠层单独使用暗色资源。伪装页沿用独立主题。
 
 **位置**：`ui/appearance/`。三个模块**完全独立**（各自一个 key、互不干涉），
 由一个门面统一收口读写与「外观已变更」通知。
@@ -2353,6 +2513,78 @@ TTF/OTF/TTC，应用把它**拷进私有目录**（`filesDir/custom_font/custom_
 - **两处别碰的联动**：① `NetWorkUtil.saveCookiesFromResponse()` 对 `/x/passport-login/web/cookie/refresh` 与 `/confirm/refresh` **直接 return**，并把刷新响应交给 `CookieRefreshApi` 自己解析——通用落盘抢先写进 SP 会让「响应是否给了新会话」永远判不出来；② 同代际内还要丢掉**跨会话**响应的 `Set-Cookie`（请求发出时的 SESSDATA ≠ 当前 SESSDATA，`isCrossSessionResponse`），否则一条旧会话的迟到回包会把刚拿到的新会话顶回旧的。
 - **`code=0` 却没拿到可用新会话时别丢口令**：`checkIssuedSession` 不是 READY 时，`NO_SESSION_COOKIE` / `STALE_SESSION` 两档走 `AccountManager.acceptRotatedRefreshToken(旧口令, 新口令)`——只把新口令写进 SP 与账号快照，Cookie 一个字不动、也不写 `PENDING_CONFIRM_KEY`（confirm 会让仍在用的会话失效），等下次刷新拿到完整 `Set-Cookie` 再补完整套轮换；只有 `MID_MISMATCH`（响应属于另一个账号）整份丢弃。理由：`code=0` 已经说明口令被一次性轮换过，不落盘就永久断链。
 - **硬约束**：任何路径都不得因为一个 `-101` 就 `clearCurrentLogin()`；`PENDING_CONFIRM_KEY`（`cookie_pending_confirm`）里的旧口令不许在 confirm 失败时丢弃（confirm 的语义只是「让旧会话失效」，失败可以下次补发）；`commitRefreshedSession` 只用于 refresh，登录仍走 `applyCredentials`（后者要动 `setup` 并清按账号缓存）。
+
+### 7.73 显式定位（章节 / 评论时间戳）必须绕开「从上次位置播放」开关（26.12.03）
+
+- **现象**：从 AI 总结的章节、评论区的时间戳点进去，期望从这一刻起播；实际可能从头开始，或弹一句「已从上次的位置播放」却跳到别处。
+- **根因**：显式位置当初是借 `progress` 走的，而 `progress` 有两条覆盖链——① `PlayerApi` 拿到流后用服务端 `last_play_time` 覆盖 `playerData.progress`（`adoptLastPlayTime`，cid 对不上才归零）；② `app/src/main/java/com/RobinNotBad/BiliClient/activity/player/PlayerActivity.kt` 的 `onPrepared` 里 `resumeTarget` 由「恢复现场 / `player_from_last` 开关」决定，开关关掉时连显式位置一起被丢掉、`seekTo` 根本不会执行。
+- **做法**：显式位置另开一条通道——`PlayerData.seekToMs` → `PlayerApi` 额外 `putExtra("seek_to_ms", …)` → `PlayerActivity` 的 `pendingExplicitSeekMs`，在 `onPrepared` 里作为**最高优先级**（排在 `restoredFromSaveState` 与 `player_from_last` 之前），用完即清；这条路上不弹「已从上次的位置播放」。
+- **硬约束**：新加的跳播入口一律走 `seekToMs` / `seek_to_ms`，**不要复用 `progress`**——它分不清「用户点的那一秒」与「上次看到哪」，还会被开关一票否决。目前两个调用方：详情页的 AI 总结章节（`VideoInfoFragment.playConclusionFrom`）与评论时间戳（`VideoInfoActivity.playFromTime`）。
+
+### 7.74 下载 CDN 只认「有界 Range」：裸 GET 与开区间 Range 会被拒成 403 / 567（26.12.03）
+
+- **现象**：下载列表里任务报「下载出错：服务器返回 HTTP 567」（备用线路 `upos-sz-mirrorcosov.bilivideo.com`）或 403（主线路 `upos-hz-mirrorakam.akamaized.net`），失败后 App 清理 `.DOWNLOADING` 残留，重试仍败。响应体都不是视频，而是错误页 HTML：akamai 是 `Access Denied`，bilivideo 是一段内联 CSS 的占位页。
+- **归因：不是网络环境、不是登录态、不是 durl/DASH 差异，是请求头里的 `Range`。** 同一套 `Referer` / `Origin` / `User-Agent`（`util/NetWorkUtil.java:1048-1074` 的 `webHeaders`，匿名，不用 Cookie）对同一个签名 URL 做对照，规律是确定的：
+
+| 请求 | akamai 主线路 | bilivideo 备线路 |
+| --- | --- | --- |
+| `HEAD` | 403 | 567 |
+| `GET` 不带 `Range` | 403 | 567 |
+| `GET` `Range: bytes=0-` | 403 | 206 |
+| `GET` `Range: bytes=0-<总长>`（上界越界） | 403 | 206 |
+| `GET` `Range: bytes=0-<总长-1>` | **206** | **206** |
+| `GET` `Range: bytes=a-b`（任意有界、上界 ≤ 总长-1） | 206 | 206 |
+| `GET` 起点 = 总长 | 416 | 416 |
+
+- **口径**：akamai 只接受**有界且上界不超过「文件总长 − 1」**的 Range；bilivideo 对开区间 `bytes=N-` 容忍、对裸 GET 与 HEAD 一律 567。两条线共同的安全写法就是「带上前提已知的、上界写成 `totalSize - 1` 的 Range」。`fnval=4048`（DASH）与 `fnval=1`（durl）规律一致，所以这条与取流接口无关。
+- **代码坑（已修，见 `service/DownloadService.kt`）**：`executeGet` 原来只在 `rangeFrom > 0` 时才加 Range，**首次下载 `rangeFrom == 0` 于是发裸 GET**——这正是 567/403 的来源；同时 `downFileSpeed` 一上来做 `HEAD` 探总长，而 HEAD 本身就被拒，`totalSize` 永远是 0，于是「分片下载」整条路径从未被启用过。现在：探总长改用 `probeRange(url)`（`GET Range: bytes=0-0`，206 读 `Content-Range` 的总长、200 读 `Content-Length`），`downFileSpeedSingle` 拿不到总长时先补探一次，组头交给纯函数 `service/download/DownloadRangeSpec.headerFor(rangeFrom, totalSize)`（`bytes=<from>-<total-1>`；`from >= total` 返回 null；总长未知且 `from == 0` 也不带，交给服务端按整文件回 200）。
+- **硬约束**：新增任何取媒体字节的请求（下载、预取、试看缓存）**不要发裸 GET、不要发 `HEAD` 探长度、不要用开区间 Range 当「整文件」**；要总长就用 `bytes=0-0` + `Content-Range`。单测守 `app/src/test/java/com/RobinNotBad/BiliClient/service/download/DownloadRangeSpecTest.kt`。
+- **旁证**：yt-dlp issue #17847（site-bug）同样只在拿到 `upos-sz-mirrorcosov` 地址时复现、换国家 IP 也一样，评论里提到 backup host 需要 UA / Referer / Range 三件套——「换 IP 无效」与我们实测吻合。
+
+### 7.95 正则里的 `[:` 会被 Android 当成 POSIX 字符组：`[:：]` 编不过，object 静态初始化一抛整类就报废（26.12.03）
+
+- **现象**：打开任意评论列表必崩，`java.lang.NoClassDefFoundError: B1.V`，`Caused by: java.lang.ExceptionInInitializerError at d1.N.onBindViewHolder(SourceFile:563)`；同一处第二次之后都变成 `NoClassDefFoundError`。R8 mapping 解出来 `d1.N` = `adapter/ReplyAdapter`、`B1.V` = `util/CommentTimeStamps`、混淆偏移 563 → `ReplyAdapter.kt:311` 的 `CommentTimeStamps.linkify(...)`。
+- **根因**：`java.util.regex` 在 ART 上是 **ICU 实现**，`[:` 会被当成 POSIX 字符组（`[[:alpha:]]`）或 Unicode 属性的开头。原来那两条正则写的是 `[:：]`（半角 `:` 紧跟全角 `：`），`[` 后面正好是 `:`，ICU 一路扫到模式**后面**那个 `:]`，把中间内容当属性名解析，抛 `PatternSyntaxException: Incorrect Unicode property`。**桌面 JVM 完全接受这种写法**，所以 JVM 单测全绿、CI 也绿，只有真机崩。
+- **实测（Android 14 / API 34，`dalvikvm` 直接跑 `Pattern.compile`）**：原正则 FAIL（`near index 53` / `40`）；拆分矩阵证实**只要同一模式里既有 `[:`、其后又有一个 `:]` 就 FAIL**，与 `\d`、全角、`[0-9]` 都无关（`(a)[:x](b)[q:]` 这种纯 ASCII 也 FAIL）；`[[:alpha:]]+` 本身 OK，机制坐实。
+- **修法**：全角冒号写在前头，字符组里永远不出现 `[:`——`util/CommentTimeStamps.kt` 里抽成 `private const val COLON = "[：:]"`，两条正则用字符串模板拼；同时把 `Regex(...)` 从 object 静态初始化挪进 `by lazy { compileSafely(...) }`（`try/catch (PatternSyntaxException)` + `Log.e`，失败返回 null，`find()` 里 `LONG?.let { }` 跳过）。**这一步是关键**：即使将来再写出编不过的正则，也只会少识别一种时间戳格式，不会整类变 erroneous、更不会把 App 崩掉。
+- **硬约束**：① 写正则别在字符组里放「`[` 紧跟 `:`」，要在同一字符组里带多种冒号就写 `[：:]`（全角在前）；② 任何进 `<clinit>` 的 `Regex(...)` / `Pattern.compile` 都要按上面的方式兜底，别在 object 顶层直接编；③ 这类问题 JVM 单测抓不到，只能盯正则字面量——守卫见 `app/src/test/java/com/RobinNotBad/BiliClient/util/CommentTimeStampsTest.kt` 的 `regexTextsNeverContainPosixClassPrefix()`（对 `LONG_PATTERN` / `SHORT_PATTERN` 断言不含 `[:`）。
+- **同类排查（26.12.03）**：全仓 `app/src` 的 `.kt` 里 `[:` 只出现在 `util/CommentTimeStamps.kt` 的两条正则上（`ui/widget/PlayerButtonSlots.kt:313` 的 `[:cellParams]` 是 KDoc 引用，不是正则）；Java 侧同类写法未扫到。
+- **旁证**：仓库里 `docs/review/fix-progress.md` §1 顶部的 26.12.03 条记着这次崩溃的完整取证（mapping 解混淆、14 条拆分矩阵、设备探针工程）。
+
+### 7.96 界面风格（Material 3 / 经典）：样式靠主题覆盖层换，开关「形状」只能靠换控件类（26.12.04）
+
+- **要解决的问题**：用户要「M3 与经典两套外观」可切，且经典要把卡片 / 按钮 / 开关形状 / 播放器全部还原成 PR #48 之前的样子，同时以后加新风格（苹果等）成本要低。
+- **机制（三层，按应用顺序）**：
+  1. `ui/appearance/UiStyle.kt`：`object`，键 `SettingsKeys.UI_STYLE`（`ui_style`），值 `m3`（默认）/ `classic`；`overlayResId()` 按风格 + 明暗选 `ThemeOverlay.ReBili.UiStyle.Classic(_Light)`；`applyTo(activity, style, light)` 只做 `theme.applyStyle(resId, true)`。
+  2. `activity/base/BaseActivity.kt`：`setTheme(...)`（:139）→ `super.onCreate` → `ColorScheme.applyWindowTheme`（:167）→ **`UiStyle.applyTo(this)`** → `GlassStyle.applyTo(this)`（:169）。顺序不能反：风格是内层形状，玻璃是最外层观感，玻璃覆盖层里的 `CardStyle.Glass` 继承自当前风格无关的 `CardStyle`，所以必须先风格后玻璃。
+  3. `ui/appearance/ClassicSwitchFactory.kt`：经典风格下把已经 inflate 出来的 `MaterialSwitch` 就地换成 `SwitchMaterial`——`applyTo(root)` 递归找 `MaterialSwitch`，逐个在原位置 `removeViewAt(index)` + `addView(新控件, index, 原 LayoutParams)`。挂点三处：`BaseActivity.onContentChanged`（`setContentView` 之后必被调用，同时覆盖 `asyncInflate` 换布局）、`adapter/SettingsAdapter.kt` 与 `adapter/message/MessageSettingsAdapter.kt` 里 inflate `cell_setting_switch` 之后（列表项不走 Activity 的内容视图）。
+- **坑 1：样式覆盖层换不了控件类**。卡片 / 按钮 / 单选都能用 `<item name="materialCardViewStyle">` 之类换掉，开关的**形状**却是 MaterialSwitch 这个类自己画的（胶囊轨道 + 圆点），主题属性只能调尺寸与颜色。所以开关只能换类。
+- **坑 2：换类不能挂在 `LayoutInflater` 上**。最初的做法是在 `BaseActivity.onCreate` 里 `layoutInflater.factory2 = 包装工厂`，真机一进设置页就崩：`java.lang.IllegalStateException: A factory has already been set on this LayoutInflater`（`LayoutInflater.java:352`，栈顶是 `ClassicSwitchFactory.install` → `BaseActivity.onCreate`）。原因是 AppCompat 在 `super.onCreate` 阶段（`AppCompatDelegateImpl.installViewFactory`）已经装了自己的 Factory2，**之后再 `setFactory2` 必抛**；换成 `setFactory` 也一样被占用。所以只能在视图挂上之后换控件，见上面第 3 条。
+- **坑 2 续：换类时不能把 AttributeSet 原样传下去**。布局里每个开关都写着 `style="@style/Widget.ReBili.SettingsSwitch"`，该样式 parent 是 `Widget.Material3.CompoundButton.MaterialSwitch`，里面钉死了 `android:thumb=@drawable/mtrl_switch_thumb` / `track=@drawable/mtrl_switch_track`（实测 material-1.12.0.aar）。**XML 里的 `style` 优先级高于 defStyleAttr**，原样传下去 SwitchMaterial 仍会照 M3 的轨道画——换了类却还是 M3 形状。正确做法是不带 attrs 构造（形状回到主题 `switchStyle`，即 `SwitchCompatStyle`，与 PR #48 之前一致），再把 `id / text / checked / enabled / clickable` 从 attrs 抄过去；`layout_*` 由父容器处理。
+- **坑 3：维度属性不能走 `?attr/`**（旧账，见 `values/styles.xml` 文件头）：`cardCornerRadius` 用 `?attr/appCornerRadius` + `applyStyle` 真机上半径变 0，所以经典卡片圆角直接写 `@dimen/card_round`，圆角开关仍走 `ui/appearance/CornerRadius.kt` 运行时套。
+- **播放器跟随**：播放器不继承 `BaseActivity`（自己 `setTheme`），所以在 `PlayerActivity.kt:1508` 的 `setTheme(...)` 之后自己调 `UiStyle.applyTo(this, light = false)`（播放器恒暗色，与「颜色模式」无关）。播放器皮肤不再直接引用 `@color/player_m3_*`：`values/attrs_ui_style.xml` 定义 13 个主题属性（`playerVideoBackground` / `playerOnSurface` / `playerOnSurfaceWeak` / `playerOnSurfaceVariant` / `playerShadow` / `playerScrim` / `playerScrimStrong` / `playerHintSurface` / `playerControlSurface` / `playerPanelBackground` / `playerActionBackground` / `playerCenterButton` / `playerAvatarRing`），**默认值（M3 那套）必须写在 `values/themes_base.xml` 与 `values-notnight/themes_base.xml` 的 `Base.Theme.BiliTerminal`**（所有配色主题都继承它），覆盖层只写经典取值；代码侧统一走 `ui/appearance/ThemeAttrs.kt` 的 `color()` / `drawableRes()`。
+- **坑 4：`?attr/` 引用的默认值必须落在所有会 inflate 的主题上**，否则 inflate 直接崩（与 `attrs_glass.xml` 同一条约定）。`Theme.NoSwipe`（parent `android:Theme.Black`）与 `ThemeOverlay.*.Dialog`（parent `ThemeOverlay.Material3.MaterialAlertDialog`）**不继承** `Base.Theme.BiliTerminal`——往这两个主题会 inflate 的布局里加新 `?attr/` 前，先确认属性有定义，或者别加。
+- **加新风格（C5 约定）**：新建一个 `values/themes_<风格>.xml`（样式 + 覆盖层）→ `UiStyle` 里加常量、显示名、`overlayResId()` 分支 → `strings.xml` 一条文案；布局与页面代码一律不动（开关类若有差异，在 `ClassicSwitchFactory` 里按风格判断；注意 `SwitchMaterial` 的 defStyleAttr 是 `switchMaterialStyle` 而不是 appcompat 的 `switchStyle`，经典覆盖层里那条 `switchStyle` 对它不起作用——PR #48 之前的布局同样不带 `style`、同样读 `switchMaterialStyle`，所以裸构造正好复现旧观感）。
+- **文字也分风格（26.12.04 追加，`0353b5fc`）**：`TextAppearance.ReBili.*` 不再把字族与字距写死，改成 `?attr/reBiliTypefaceMedium` 与六个 `?attr/reBiliLetterSpacing{TitleMedium,TitleSmall,BodyMedium,BodySmall,LabelMedium,LabelSmall}`（定义在 `values/attrs_ui_style.xml`）。M3 默认值（`sans-serif-medium` + 0.009375 / 0.00714286 / 0.01785714 / 0.03333333 / 0.04166667 / 0.04545455）写在 `values/themes_base.xml` 与 `values-notnight/themes_base.xml`；经典取值在 `ThemeOverlay.ReBili.UiStyle.Classic` 里换成 `sans-serif` + 全部 0。字号（`@dimen/text_*`）与字色（`?attr/colorOnSurface*`）一个字没动——用户只要字重与字距回退。
+- **坑 5：这七个文本属性也得给「不走 `Base.Theme.BiliTerminal` 的主题」补默认值**，否则 `?attr/` 取不到就是 inflate 期 `Resources$NotFoundException`（与坑 4 同源）。做法是新增两个只装默认值的父主题：`Theme.ReBili.NoSwipe`（parent `android:Theme.Black`）与 `ThemeOverlay.ReBili.TextDefaults`（parent `ThemeOverlay.Material3.MaterialAlertDialog`），再把 7 个 `Theme.*.NoSwipe` 与 `ThemeOverlay.BiliClient.Dialog` 的 parent 改成它们。
+- **已知边界**：`activity_setting_search` 那 5 行文字在经典下与改动前完全一致，**不是遗漏**——它们的开关被 `ClassicSwitchFactory` 换成裸构造的 `SwitchMaterial`，文字样式走 AppCompat `switchMaterialStyle` 的默认值，本来就不读 `TextAppearance.ReBili.*`（PR #48 之前也是这样）。另外只有 Topbar / PageClock / CardTitle / SegmentedLabel / SegmentedTab 换了字族，`Body` 与 `CardCaption` 只换字距——正文与说明文字的字族本来就取父级 `TextAppearance.Material3.*` 的 sans-serif，两套风格一致。`activity_setting_search` 等页面的 5 个开关、`cell_setting_switch` 都在钩子覆盖范围内，`SettingsAdapter` 的控件类型已放宽到 `SwitchCompat`。
+
+### 7.97 主题覆盖层换不掉「布局字面量」：写进 XML 的图标与字号，切回经典时不会跟着回去（26.12.04）
+
+- **现象**：加好界面风格（§7.96）后切到「经典」，卡片、按钮、单选、开关、播放器全回去了，唯独**菜单页没有回退**——菜单行还是「左侧图标 + 右侧小字」。
+- **根因**：主题覆盖层只能替换**样式引用**（`materialButtonStyle` 这类），换不掉**布局文件里写死的东西**。PR #48 给菜单行新建了 `app/src/main/res/layout/item_menu_destination.xml`，里面直接写了 `app:icon` 的容纳位置与 `android:textAppearance="?attr/textAppearanceLabelLarge"`（M3 字号）；`MenuActivity.navigationRow()` 又固定调用 `setIconResource(...)`。这两处都不经过主题，所以覆盖层再怎么换按钮样式，行里仍然有图标。
+- **改法（行结构交给页面代码判）**：新增 `ui/appearance/MenuStyle.kt`（键 `SettingsKeys.MENU_STYLE`，值 `follow` 默认 / `icon` / `text`），`resolve(style, uiStyle)` 只返回 `ICON` 或 `TEXT`——`follow` 时按 `UiStyle.isClassic(uiStyle)` 决定，显式档位不被界面风格改写。页面侧只有一处判断：`MenuActivity.menuRow(icon)` 图标行走 `navigationRow(icon)`、纯文字走裸 `MaterialButton(this)`（形状配色仍由 `materialButtonStyle` 管，经典覆盖层会换回 PR #48 之前那套按钮）。
+- **一般化的教训**：往「会被多套风格共用」的页面上加控件时，**凡是会影响观感的行/列结构（有没有图标、几行文字、固定字号），都要走可以按风格分叉的代码路径，不要写死在布局里**；主题覆盖层只管样式引用与颜色，管不到布局结构。写死之后，风格切换只能回退一半，而且不会报错——只在屏幕上悄悄不对。
+- **同一坑的另一面**：`item_menu_destination.xml` 里若哪天加了 `?attr/xxx`，记得默认值要落在所有会 inflate 它的主题上（见 §7.96 坑 4）。
+
+### 7.98 缓存条目的 `.video_meta.json` 在「多 P / 合集」下落了一层：按条目目录读永远拿不到 aid（26.12.04）
+
+- **现象**：缓存列表里一部分条目点「详情」弹「缺少视频信息，无法跳转详情页」，另一部分正常；「切换分辨率」同样被拦。
+- **根因**：多 P / 合集的下载把 `.video_meta.json` 写进**分 P 子目录** `根/父/子/`（`service/DownloadService.kt` 多 P 入队那段），而缓存列表的条目目录是 `根/父`（`util/CachePathResolver.kt` 的类注释写明这个形状）。`LocalListActivity.readVideoMeta()` 按条目目录读；`VideoMetaManager.readMeta()` 在文件不存在时**不报错，返回一个空 `VideoMeta`**，于是 `aid=0`，上层只能提示「缺少视频信息」。单 P 缓存的 meta 与目录同层，所以只有「一部分」坏。
+- **为什么没有第二条路**：详情页只接 `aid`（`VideoInfoActivity` 读 `intent.getLongExtra("aid", …)`），`model/VideoMeta.java` 没有 bvid 字段，`LocalVideo.aid` 更是只写不读（`LocalListActivity.kt:581` 赋值，全仓无读取点）。aid 丢了就没有任何可跳转的身份。
+- **改法**：读侧 `VideoMetaManager.readEntryMeta(entryDir, pageNames)` 在条目目录没有 aid 时去分 P 子目录借（**只借 aid**——连带借 cid 会让 `updateDanmakuFor()` 把第 1 页弹幕写进每一页；`downloadType == "video_pgc"` 跳过，番剧不跳投稿详情）；写侧 `DownloadService` 多 P 入队后由 `DownloadRepository.saveEntryAid()` 给父目录补一份只带 aid 的 meta，新下载的合集从源头就有 aid。
+- **教训**：同一份 meta 有**两种读法**——「页目录」用于续播进度、画质（`LocalCacheScanner`、`LocalDurationStore`、`LocalPageChooseActivity`），「条目目录」用于详情跳转、弹幕、切换分辨率。以后新增读 meta 的入口，先问自己是「要这一页」还是「要这一部」；`readMeta` 的空对象兜底是静默的，读错层级不会报错，只会表现为「功能莫名其妙不可用」。
+- **剩余边界**：条目与分 P 目录**都没有** meta 的旧缓存仍为 aid=0（下载任务表 `aid` 列还在，本轮未做 DB 兜底）；`VideoMetaManager.updateVideoIds()` / `updateQuality()` 用 `FileUtil.getVideoDownloadPath() + 目录名` 拼路径、目录不在就静默 return，外置卷或改过根的缓存写不进去——这两个函数目前**零调用**，将来要用得先改成按真实目录写。
 
 ---
 

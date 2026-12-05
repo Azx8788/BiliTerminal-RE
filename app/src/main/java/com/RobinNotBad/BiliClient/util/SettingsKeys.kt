@@ -95,10 +95,20 @@ object SettingsKeys {
      */
     const val SHOW_VIDEO_DURATION_DEFAULT = true
 
+    // ---- 缓存页字段排序（26.12.03，反馈 #385）-------------------------
+    /** 缓存页按什么排：manual / name / time / size / duration，见 `util/CacheSortOrder.Field`。 */
+    const val CACHE_SORT_FIELD = "cache_sort_field"
+    /** 上面那一档的方向：true = 升序（名字 A→Z、时间旧→新），false = 降序（新→旧、大→小）。 */
+    const val CACHE_SORT_ASCENDING = "cache_sort_ascending"
+
     // ---- 外观三模块（配色 / 圆角 / 字体）-------------------------------
     // 配色沿用上面的 THEME，不另开 key（保持既有存档向前兼容）。
     /** 卡片圆角档位，见 `ui/appearance/CornerStyle`。 */
     const val UI_CORNER_RADIUS = "ui_corner_radius"
+    /** 界面风格（"m3" Material 3 / "classic" 经典），见 `ui/appearance/UiStyle`。 */
+    const val UI_STYLE = "ui_style"
+    /** 菜单样式（follow / icon / text），见 `ui/appearance/MenuStyle`。 */
+    const val MENU_STYLE = "menu_style"
     /** 自定义字体（用户从文件管理器选的字体文件路径），见 `ui/appearance/FontStyle`。 */
     const val UI_FONT_PATH = "ui_font_path"
     /** 弥散光晕（页面背景的主题色光晕）开关，见 `ui/appearance/AmbientGlow`。 */
@@ -538,8 +548,12 @@ object SettingsKeys {
     const val PLAYER_DEFAULT_AUDIO_ONLY = "player_default_audio_only"
     const val PLAYER_DEFAULT_LOOP = "player_default_loop"
     const val PLAYER_DEFAULT_AUTONEXT = "player_default_autonext"
-    /** 倍速：存 "0.5"~"3.0" 或 [PLAYER_DEFAULT_MODE_LAST]。 */
+    /** 倍速：存 "0.5"~"3.0"、[PLAYER_DEFAULT_MODE_LAST] 或 [PLAYER_DEFAULT_SPEED_CUSTOM_VALUE]。 */
     const val PLAYER_DEFAULT_SPEED = "player_default_speed"
+    /** 「播放默认值 → 倍速」选了「自定义…」时的标记值（反馈 #287）。 */
+    const val PLAYER_DEFAULT_SPEED_CUSTOM_VALUE = "custom"
+    /** 自定义默认倍速的数值（float，0.25~4.0），只在上面的标记为 custom 时生效。 */
+    const val PLAYER_DEFAULT_SPEED_CUSTOM = "player_default_speed_custom"
     const val PLAYER_DEFAULT_SUBTITLE = "player_default_subtitle"
     const val PLAYER_DEFAULT_ORIENTATION = "player_default_orientation"
 

@@ -8,6 +8,8 @@ import com.RobinNotBad.BiliClient.BuildConfig
 import com.RobinNotBad.BiliClient.R
 import com.RobinNotBad.BiliClient.activity.FeedbackActivity
 import com.RobinNotBad.BiliClient.activity.feedback.FeedbackListActivity
+import com.RobinNotBad.BiliClient.activity.file.FileBrowserActivity
+import com.RobinNotBad.BiliClient.activity.settings.login.AccountAuditActivity
 import com.RobinNotBad.BiliClient.activity.settings.login.AccountSwitchActivity
 import com.RobinNotBad.BiliClient.player.SponsorCategoryLabels
 import com.RobinNotBad.BiliClient.ui.widget.IslandPolicy
@@ -109,11 +111,13 @@ object SettingsIndex {
         }
 
         // ---- 子页面 ----
-        list += Entry(text(R.string.setting_app_volume), text(R.string.desc_app_volume),
-            "音量 声音 太响 低音量 静音 无极调音 Android 5") { a ->
-            a.startActivity(Intent(a, SettingPlayerChooseActivity::class.java))
-        }
-        list += Entry(text(R.string.pagename_setting_player_choose), text(R.string.settingtext_settingsindex_002)) { a ->
+        // 音量入口就在这一页顶部，不再单列一条重复入口；把「音量」类叫法并进本条的 keywords，
+        // 设置搜索仍能命中（26.12.05 合上游时去掉重复项）。
+        list += Entry(
+            text(R.string.pagename_setting_player_choose),
+            text(R.string.settingtext_settingsindex_002),
+            "应用音量 音量 声音 太响 低音量 静音 无极调音 Android 5"
+        ) { a ->
             a.startActivity(Intent(a, SettingPlayerChooseActivity::class.java))
         }
         // 「播放器界面」（自定义播放器按钮布局）入口：26.11.06 曾藏起来，26.11.09 已恢复，
@@ -147,6 +151,12 @@ object SettingsIndex {
         ) { a ->
             a.startActivity(Intent(a, StorageActivity::class.java))
         }
+        list += Entry(
+            text(R.string.file_browser_entry_title),
+            text(R.string.file_browser_entry_desc)
+        ) { a ->
+            a.startActivity(FileBrowserActivity.browse(a))
+        }
         list += Entry(text(R.string.pagename_settingterminalplayeractivity_001), text(R.string.settingtext_settingsindex_005)) { a ->
             a.startActivity(Intent(a, SettingTerminalPlayerActivity::class.java))
         }
@@ -166,6 +176,22 @@ object SettingsIndex {
             text(R.string.settingtext_settinggroupactivity_005),
             text(R.string.settingtext_settingsindex_083)
         ) { a -> openGroup(a, "account", groupAccount, text(R.string.settingtext_settinggroupactivity_005)) }
+        // 「登录活动记录」（26.11.29，P3）：本地审计日志页，自带页面不必先跳分组
+        list += Entry(
+            text(R.string.settingtext_settinggroupactivity_095),
+            text(R.string.settingtext_settinggroupactivity_096)
+        ) { a -> a.startActivity(Intent(a, AccountAuditActivity::class.java)) }
+        list += Entry(
+            text(R.string.settingtext_settinggroupactivity_097),
+            text(R.string.settingtext_settinggroupactivity_098)
+        ) { a ->
+            openGroup(
+                a,
+                "account",
+                text(R.string.settingtext_settingmainactivity_003),
+                text(R.string.settingtext_settinggroupactivity_097)
+            )
+        }
         list += Entry(text(R.string.pagename_setting_menu), text(R.string.settingtext_settinggroupactivity_041)) { a ->
             a.startActivity(Intent(a, SettingMenuActivity::class.java))
         }
@@ -297,6 +323,13 @@ object SettingsIndex {
             text(R.string.settingtext_settinggroupactivity_018),
             text(R.string.settingtext_settingsindex_015)
         ) { a -> openGroup(a, "layout", groupLayout, text(R.string.settingtext_settinggroupactivity_018)) }
+        // 两个常驻操作按钮也属于可见设置入口；highlight 与页内字面量经 SettingText 解析后的名字一致。
+        list += Entry(text(R.string.btn_reset), text(R.string.settingtext_setting_layout_group_desc)) { a ->
+            openGroup(a, "layout", groupLayout, text(R.string.btn_reset))
+        }
+        list += Entry(text(R.string.btn_preview), text(R.string.settingtext_setting_layout_group_desc)) { a ->
+            openGroup(a, "layout", groupLayout, text(R.string.btn_preview))
+        }
         list += Entry(
             groupAppearance,
             text(R.string.settingtext_settinggroupactivity_020)
@@ -328,6 +361,16 @@ object SettingsIndex {
             text(R.string.desc_setting_index_glass_preset)
         ) { a -> openGroup(a, GROUP_APPEARANCE, groupAppearance, text(R.string.setting_index_glass_preset)) }
         list += Entry(
+            text(R.string.setting_index_ui_style),
+            text(R.string.desc_setting_index_ui_style),
+            text(R.string.setting_index_ui_style_keywords)
+        ) { a -> openGroup(a, GROUP_APPEARANCE, groupAppearance, text(R.string.setting_index_ui_style)) }
+        list += Entry(
+            text(R.string.setting_index_menu_style),
+            text(R.string.desc_setting_index_menu_style),
+            text(R.string.setting_index_menu_style_keywords)
+        ) { a -> openGroup(a, GROUP_APPEARANCE, groupAppearance, text(R.string.setting_index_menu_style)) }
+        list += Entry(
             text(R.string.settingtext_settinggroupactivity_035),
             text(R.string.settingtext_settingsindex_016)
         ) { a -> openGroup(a, GROUP_APPEARANCE, groupAppearance, text(R.string.settingtext_settinggroupactivity_035)) }
@@ -337,6 +380,10 @@ object SettingsIndex {
             text(R.string.setting_index_background_image),
             text(R.string.desc_setting_index_background_image)
         ) { a -> openGroup(a, GROUP_APPEARANCE, groupAppearance, text(R.string.setting_index_background_image)) }
+        list += Entry(
+            text(R.string.appearance_background_pick),
+            text(R.string.desc_setting_index_background_image)
+        ) { a -> openGroup(a, GROUP_APPEARANCE, groupAppearance, text(R.string.appearance_background_pick)) }
         list += Entry(
             text(R.string.setting_index_background_fit),
             text(R.string.desc_setting_index_background_fit)
@@ -542,6 +589,10 @@ object SettingsIndex {
             text(R.string.setting_recommend_rerank),
             text(R.string.desc_recommend_rerank)
         ) { a -> openGroup(a, "lab", groupLab, text(R.string.setting_recommend_rerank)) }
+        list += Entry(
+            text(R.string.setting_recommend_restore_hide),
+            text(R.string.desc_recommend_restore_hide)
+        ) { a -> openGroup(a, "lab", groupLab, text(R.string.setting_recommend_restore_hide)) }
         // 「屏蔽的作者」是「高级与实验」的**子页**，没有高亮项可落，直接打开。
         list += Entry(
             text(R.string.setting_blocked_authors),
@@ -650,6 +701,8 @@ object SettingsIndex {
             text(R.string.settingtext_settingsindex_061),
             text(R.string.settingtext_settingsindex_062),
             text(R.string.settingtext_settingsindex_063),
+            // 倍速选了「自定义…」后填数值的那一行（反馈 #287）；名字与页内 SettingSection.name 一致。
+            text(R.string.setting_player_custom_speed),
             // 「自动跳过片头片尾」26.10.10 撤回时摘掉过，26.10.22 恢复（默认关闭）。
             // 关键词必须与页内 SettingSection.name 严格一致，否则搜索命中定位不到。
             text(R.string.settingtext_settingsindex_064),

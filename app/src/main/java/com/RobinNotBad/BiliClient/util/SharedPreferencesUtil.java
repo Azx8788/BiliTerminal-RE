@@ -30,6 +30,13 @@ public class SharedPreferencesUtil {
      */
     public static final String MENU_BANGUMI_STATE = "menu_bangumi_state";
     /**
+     * 同 {@link #MENU_BANGUMI_STATE}，管的是「电影分区」（反馈 #291）：区分「menu_enabled 里没有 movie」
+     * 是升级前的老数据（需要回填）还是用户自己关掉了。
+     *
+     * @see com.RobinNotBad.BiliClient.util.MenuConfig
+     */
+    public static final String MENU_MOVIE_STATE = "menu_movie_state";
+    /**
      * 可选私有菜单项（如私有功能「扫一扫」）的显隐保存标记键**前缀**，完整键 = 前缀 + 菜单 key。
      * 用户在「菜单设置」里保存过配置时逐项写入 "1"/"0"（缺省 = 没保存过）。
      * 用来区分「menu_enabled 里没有这个可选 key」是新装了私有功能（要回填）还是用户自己关掉的（不要回填）。
@@ -81,6 +88,12 @@ public class SharedPreferencesUtil {
      */
     public static final String UPDATE_CHANNEL = "update_channel";
     public static final String RECOMMEND_DEDUP_ENABLE = "recommend_dedup_enable";
+    /**
+     * 隐藏推荐页顶部那张「回到上一批」卡片（26.12.01 用户要求）：**默认 false = 不隐藏**，
+     * 与改动前完全一致。只影响这张卡片的显示，存档照旧写 [recommend.RecommendBatchStore]，
+     * 所以关掉之后再打开设置还能换回上一批。
+     */
+    public static final String RECOMMEND_RESTORE_HIDE = "recommend_restore_hide";
     public static final String RECOMMEND_SOURCE = "recommend_source";
     public static final String RECOMMEND_SOURCE_WEB = "recommend_source_web";
     public static final String RECOMMEND_SOURCE_APP = "recommend_source_app";

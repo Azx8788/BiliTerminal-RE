@@ -4,9 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.log10
 
 /**
- * 「无极调音」纯逻辑：只测百分比与采样级增益的换算、步进和边界钳制，
+ * 「应用独立音量」纯逻辑：只测百分比与采样级增益的换算、步进和边界钳制，
  * 不把 Android/ijk 桩当作实际播放测试（真机听感仍要装机验证）。
  */
 class PlayerVolumePolicyTest {
@@ -42,6 +43,64 @@ class PlayerVolumePolicyTest {
     }
 
     @Test
+    fun 每一档约零点六分贝() {
+        // -60 dB 摊在 99 档上：每档 20·log10(gain(99)/gain(98)) = 60/99 ≈ 0.606 dB。
+        // 旧线性曲线 1% 只有 0.45 dB，手表小扬声器上听不出，按键看着像坏的（#326）。
+        val db = 20f * log10(
+            PlayerVolumePolicy.percentToGain(99) / PlayerVolumePolicy.percentToGain(98)
+        )
+        assertEquals(60f / 99f, db, 1e-3f)
+        assertTrue("每档要大于 0.5 dB 才听得出（实际 $db dB）", db > 0.5f)
+    }
+
+    @Test
+    fun 增益与百分比互为反函数() {
+        // 反向换算要能还原每一个档位，否则回显滑条会「点一下跳两格」
+        for (percent in 1..PlayerVolumePolicy.MAX_PERCENT) {
+            assertEquals(
+                "percent=$percent",
+                percent,
+                PlayerVolumePolicy.gainToPercent(PlayerVolumePolicy.percentToGain(percent))
+            )
+        }
+    }
+
+    @Test
+    fun 旧线性存档迁移到新曲线时不更响() {
+        // 旧线性 40%（-8 dB）在新曲线上要到 86% 才是同一响度；按线性直读会算响 6 dB。
+        assertEquals(86, PlayerVolumePolicy.fromLegacyPercent(40))
+        assertEquals(90, PlayerVolumePolicy.fromLegacyPercent(50))
+        assertEquals(34, PlayerVolumePolicy.fromLegacyPercent(1))
+        assertEquals(100, PlayerVolumePolicy.fromLegacyPercent(100))
+        assertEquals(0, PlayerVolumePolicy.fromLegacyPercent(0))
+        for (legacy in 1..100) {
+            val actualGain = PlayerVolumePolicy.percentToGain(
+                PlayerVolumePolicy.fromLegacyPercent(legacy)
+            )
+            assertTrue("迁移放大了旧档位 $legacy", actualGain <= legacy / 100f)
+            assertTrue("迁移衰减超过一档 $legacy", actualGain >= legacy / 100f * 0.93f)
+        }
+    }
+
+    @Test
+    fun 上游二十四分贝曲线存档迁移后响度不增() {
+        // 上游 #326 把线性曲线改成 24 dB 曲线并写了版本戳 2。切到本分支时若按线性迁移，
+        // 40% 会被当成 -8 dB（实际是 -14.4 dB），升级后就会突然变响。
+        assertEquals(76, PlayerVolumePolicy.fromLegacyDbCurvePercent(40))
+        assertEquals(80, PlayerVolumePolicy.fromLegacyDbCurvePercent(50))
+        assertEquals(100, PlayerVolumePolicy.fromLegacyDbCurvePercent(100))
+        assertEquals(0, PlayerVolumePolicy.fromLegacyDbCurvePercent(0))
+        for (legacy in 1..100) {
+            val oldGain = Math.pow(10.0, -24.0 * (100 - legacy) / 100 / 20.0).toFloat()
+            val actualGain = PlayerVolumePolicy.percentToGain(
+                PlayerVolumePolicy.fromLegacyDbCurvePercent(legacy)
+            )
+            assertTrue("迁移放大了上游档位 $legacy", actualGain <= oldGain + 1e-6f)
+            assertTrue("迁移衰减过大 $legacy", actualGain >= oldGain * 0.92f)
+        }
+    }
+
+    @Test
     fun 越界百分比在读取侧被钳制() {
         assertEquals(0, PlayerVolumePolicy.sanitize(-1))
         assertEquals(0, PlayerVolumePolicy.sanitize(-999))
@@ -57,16 +116,13 @@ class PlayerVolumePolicyTest {
     }
 
     @Test
-    fun 旧版每一个档位迁移后都不更响且非零不丢成静音() {
+    fun 增益反向换算向下取整() {
         assertEquals(0, PlayerVolumePolicy.gainToPercent(0f))
+        // 0.42 ≈ -7.5 dB → 87%；0.5 正好 -6.03 dB → 90%
+        assertEquals(87, PlayerVolumePolicy.gainToPercent(0.42f))
+        assertEquals(20, PlayerVolumePolicy.gainToPercent(0.004f))
+        assertEquals(90, PlayerVolumePolicy.gainToPercent(0.5f))
         assertEquals(100, PlayerVolumePolicy.gainToPercent(1f))
-        for (old in 1..100) {
-            val migrated = PlayerVolumePolicy.fromLegacyPercent(old)
-            val gain = PlayerVolumePolicy.percentToGain(migrated)
-            assertTrue("迁移放大了旧档位 $old", gain <= old / 100f)
-            assertTrue(gain > 0f)
-            assertTrue("迁移衰减超过一档 $old", gain >= old / 100f * 0.93f)
-        }
     }
 
     @Test
@@ -89,7 +145,7 @@ class PlayerVolumePolicyTest {
     }
 
     @Test
-    fun 步进常规加减() {
+    fun 步进逐档加减() {
         assertEquals(51, PlayerVolumePolicy.step(50, 1))
         assertEquals(49, PlayerVolumePolicy.step(50, -1))
         assertEquals(1, PlayerVolumePolicy.step(0, 1))
@@ -128,6 +184,7 @@ class PlayerVolumePolicyTest {
         assertEquals(PlayerVolumePolicy.percentToGain(30), pair.first, delta)
         assertEquals(pair.first, pair.second, delta)
     }
+
     @Test
     fun 系统音量步进按一档加减并在两端停住() {
         assertEquals(6, PlayerVolumePolicy.stepStream(5, 15, 1))
@@ -157,5 +214,33 @@ class PlayerVolumePolicyTest {
         assertEquals(33, PlayerVolumePolicy.streamPercent(5, 15))
         // 上限非法时不显示「0/0」算出的垃圾值，直接按 0% 回显
         assertEquals(0, PlayerVolumePolicy.streamPercent(3, 0))
+    }
+
+    @Test
+    fun 系统音量被吞时补偿从用户看到的百分比起算() {
+        // 手表系统音量 15 档、读到 13 档 → 界面显示 87%，补偿也必须从 87% 起算（控制台 #373）：
+        // 从 App 增益存档（比如 30%）起算会一下跳到 40%，用户看到的 87% 与听到的响度对不上
+        assertEquals(87, PlayerVolumePolicy.blockedFallbackBase(13, 15, 30))
+        assertEquals(100, PlayerVolumePolicy.blockedFallbackBase(15, 15, 30))
+        // 起算点算出来后再走一档，结果落在相邻档位，不会越过满格
+        assertEquals(
+            88,
+            PlayerVolumePolicy.step(
+                PlayerVolumePolicy.blockedFallbackBase(13, 15, 30),
+                1,
+                PlayerVolumePolicy.COARSE_STEP_PERCENT
+            )
+        )
+    }
+
+    @Test
+    fun 系统音量被吞且档位不可用时退回存档增益() {
+        // 上限非法：没有可换算的档位，只能退回用户存档的 App 增益
+        assertEquals(30, PlayerVolumePolicy.blockedFallbackBase(3, 0, 30))
+        // 系统那头已经是 0：改 App 增益也发不出声，起算点回到存档值，不去算 0%
+        assertEquals(30, PlayerVolumePolicy.blockedFallbackBase(0, 15, 30))
+        // 存档本身越界（被手改过的脏数据）照样钳到 0~100
+        assertEquals(100, PlayerVolumePolicy.blockedFallbackBase(0, 15, 999))
+        assertEquals(0, PlayerVolumePolicy.blockedFallbackBase(0, 15, -5))
     }
 }

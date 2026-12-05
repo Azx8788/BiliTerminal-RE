@@ -13,10 +13,18 @@ object AppVolume {
                 SharedPreferencesUtil.getInt(SettingsKeys.APP_VOLUME_PERCENT, 0)
             )
         }
-        // 单独用新键标识曲线，升级时把旧线性幅度换算成不更响的档位，保留旧静音。
-        val value = PlayerVolumePolicy.fromLegacyPercent(
-            SharedPreferencesUtil.getInt(PlayerVolumePolicy.KEY_GAIN_PERCENT, PlayerVolumePolicy.DEFAULT_PERCENT)
+        // 单独用新键标识曲线，升级时把旧存档换算成不更响的档位，保留旧静音。
+        // 上游 26.11.30 起写的是 24 dB 曲线并留了版本戳 2；按线性迁移会把这类存档算响约 6 dB。
+        val legacyPercent = SharedPreferencesUtil.getInt(
+            PlayerVolumePolicy.KEY_GAIN_PERCENT,
+            PlayerVolumePolicy.DEFAULT_PERCENT
         )
+        val legacyCurve = SharedPreferencesUtil.getInt(PlayerVolumePolicy.KEY_LEGACY_CURVE_VERSION, 1)
+        val value = if (legacyCurve >= 2) {
+            PlayerVolumePolicy.fromLegacyDbCurvePercent(legacyPercent)
+        } else {
+            PlayerVolumePolicy.fromLegacyPercent(legacyPercent)
+        }
         setPercent(value)
         return value
     }

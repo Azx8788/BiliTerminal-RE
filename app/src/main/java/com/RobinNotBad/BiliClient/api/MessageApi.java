@@ -7,6 +7,7 @@ import com.RobinNotBad.BiliClient.model.MessageCard;
 import com.RobinNotBad.BiliClient.model.Reply;
 import com.RobinNotBad.BiliClient.model.UserInfo;
 import com.RobinNotBad.BiliClient.model.VideoCard;
+import com.RobinNotBad.BiliClient.util.DurationText;
 import com.RobinNotBad.BiliClient.util.Logu;
 import com.RobinNotBad.BiliClient.util.NetWorkUtil;
 import com.RobinNotBad.BiliClient.util.OptionalFeatures;
@@ -35,6 +36,11 @@ public class MessageApi {
     }
 
     private static final Pattern BVID_PATTERN = Pattern.compile("BV[0-9A-Za-z]{10}");
+
+    /** 消息条目本来就带时长时才显示；不为了角标逐条请求视频详情。 */
+    public static long parseVideoDuration(JSONObject item) {
+        return DurationText.secondsOf(item);
+    }
 
     /**
      * 从消息里的 uri 抠出 BV 号（带 "BV" 前缀），抠不到返回空串。
@@ -194,6 +200,9 @@ public class MessageApi {
                 likeInfo.sourceId = item.optLong("source_id", -1);
                 likeInfo.rootId = item.optLong("root_id", -1);
                 likeInfo.itemType = item.getString("type");
+                // 跳转以链接为准：点赞流的 item_id 同样不保证是可直接打开的对象 id
+                likeInfo.jumpUri = item.optString("uri", "");
+                likeInfo.jumpNativeUri = item.optString("native_uri", "");
 
                 switch (likeInfo.itemType) {
                     case "video":
@@ -205,6 +214,7 @@ public class MessageApi {
                         videoCard.title = item.getString("title");
                         videoCard.cover = item.getString("image");
                         videoCard.view = "";
+                        videoCard.duration = parseVideoDuration(item);
                         likeInfo.videoCard = videoCard;
                         break;
                     case "reply":
@@ -303,6 +313,9 @@ public class MessageApi {
                 replyInfo.itemType = item.getString("type");
                 replyInfo.getType = MessageCard.GET_TYPE_REPLY;
                 replyInfo.targetId = item.optLong("target_id", -1);
+                // 跳转以链接为准：动态评论条目的 subject_id 是评论主体 oid，不是 opus id
+                replyInfo.jumpUri = item.optString("uri", "");
+                replyInfo.jumpNativeUri = item.optString("native_uri", "");
 
                 // source_content 是「被回复的内容」。回复流对所有类型都读它，但弹幕类条目
                 // 未必带这个字段；用 getString 会抛 JSONException 把整页带崩，所以改成 optString。
@@ -317,6 +330,7 @@ public class MessageApi {
                         videoCard.title = item.getString("title");
                         videoCard.cover = item.getString("image");
                         videoCard.view = "";
+                        videoCard.duration = parseVideoDuration(item);
                         replyInfo.videoCard = videoCard;
                         break;
                     case "reply":
@@ -410,6 +424,7 @@ public class MessageApi {
                     videoCard.title = object.getJSONObject("item").getString("title");
                     videoCard.cover = object.getJSONObject("item").getString("image");
                     videoCard.view = "";
+                    videoCard.duration = parseVideoDuration(object.getJSONObject("item"));
                     replyInfo.videoCard = videoCard;
                 } else if (object.getJSONObject("item").getString("type").equals("reply")) {
                     Reply replyChildInfo = new Reply();
@@ -457,6 +472,8 @@ public class MessageApi {
                 replyInfo.rootId = item.optLong("root_id", -1);
                 replyInfo.itemType = item.getString("type");
                 replyInfo.getType = MessageCard.GET_TYPE_AT;
+                replyInfo.jumpUri = item.optString("uri", "");
+                replyInfo.jumpNativeUri = item.optString("native_uri", "");
 
                 totalArray.add(replyInfo);
             }

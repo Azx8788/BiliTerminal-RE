@@ -34,6 +34,7 @@ import com.RobinNotBad.BiliClient.adapter.SearchSuggestionsAdapter
 import com.RobinNotBad.BiliClient.api.SearchApi
 import com.RobinNotBad.BiliClient.ui.widget.recycler.CustomLinearManager
 import com.RobinNotBad.BiliClient.util.SearchHistoryStore
+import com.RobinNotBad.BiliClient.util.SearchKeywordCleaner
 import com.RobinNotBad.BiliClient.util.SettingsKeys
 import com.RobinNotBad.BiliClient.util.TerminalDialog
 import com.RobinNotBad.BiliClient.util.LinkUrlUtil
@@ -340,9 +341,19 @@ class SearchActivity : InstanceActivity() {
         }
     }
 
+    /**
+     * 长按搜索按钮：把输入框里的内容当「链接或 ID」打开，而不是去搜索。
+     *
+     * 26.11.30 起不再只认 BV 号与 http(s) 链接——`bilibili://` 原生 scheme、省掉协议的短链、
+     * `【标题-哔哩哔哩】 https://b23.tv/…` 这种整段分享文案都认，解析与跳转复用外部深链入口那一套
+     * （DeepLinkInput → DeepLinkRoute → DeepLinkDispatcher）。一个都认不出时提示一次，
+     * 不再像以前那样按下去毫无反应。
+     */
     fun jumpToTargetId(view: View): Boolean {
         val text = keywordInput.text.toString()
-        LinkUrlUtil.handleId(this, text)
+        if (!LinkUrlUtil.handleId(this, text)) {
+            MsgUtil.showMsgLong(UiText.of("这里没有可打开的链接或 ID"))
+        }
         return true
     }
 
@@ -476,7 +487,9 @@ class SearchActivity : InstanceActivity() {
 
     @SuppressLint("NotifyDataSetChanged")
     fun searchKeyword(str: String) {
-        var keyword = str
+        // 关键词先过一遍清洗：默认搜索内容可能是「韭菜实验室·16小时前更新」这种带更新时间尾巴的
+        // 提示词，原样拿去搜会把时间描述算进关键词（搜不出东西），还会被记进搜索历史（反馈的 bug）
+        var keyword = SearchKeywordCleaner.clean(str)
         if (keyword.contains("Robin") || keyword.contains("robin")) {
             if (keyword.contains("撅")) {
                 showSearchEgg(getString(R.string.egg_special))
@@ -503,9 +516,10 @@ class SearchActivity : InstanceActivity() {
             // 空关键词要在收起浮层之前拦下（反馈 #52）：原先先 hideDropdowns() 再判空 return，
             // 搜索没执行、历史记录却被藏起来了，只能切走页面再回来才重新出现。
             if (keyword.isEmpty()) {
-                if (defaultSearchContentEnabled && defaultSearchContent != null && defaultSearchContent!!.isNotEmpty()) {
-                    keyword = defaultSearchContent!!
-                } else {
+                // 默认搜索内容同样要清洗：占位词就是「·16小时前更新」那种形态时，清洗后为空
+                // 就按「没输入内容」处理，而不是拿一串时间描述去搜
+                keyword = if (defaultSearchContentEnabled) SearchKeywordCleaner.clean(defaultSearchContent) else ""
+                if (keyword.isEmpty()) {
                     runOnUiThread { MsgUtil.showMsg(UiText.of("还没输入内容喵~")) }
                     return
                 }
@@ -527,9 +541,14 @@ class SearchActivity : InstanceActivity() {
             runOnUiThread { refreshSortBar() }
 
             if (Objects.equals(lastKeyword, keyword)) {
+                // 同一个词再点一次搜索也要重搜：网络刚恢复时，用户最自然的动作就是再点一下搜索。
+                // 原先这里直接短路返回，失败后只能退出搜索页重进（反馈 #364）。
                 runOnUiThread {
                     keywordInput.clearFocus()
                     hideDropdowns()
+                    val fragmentCurr =
+                        supportFragmentManager.findFragmentByTag("f" + viewPager.currentItem) as? SearchFragment
+                    fragmentCurr?.retry()
                 }
             } else {
                 refreshing = true

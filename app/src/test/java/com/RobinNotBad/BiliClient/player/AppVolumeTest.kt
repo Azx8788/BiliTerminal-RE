@@ -27,6 +27,15 @@ class AppVolumeTest {
         assertEquals(3, AppVolume.percent())
     }
 
+    @Test fun 上游二十四分贝存档按响度迁移而不是按线性() {
+        // 版本戳 2 表示上游已用 24 dB 曲线；40% 那里是 -14.4 dB，按线性会当成 -8 dB 而突然变响。
+        SharedPreferencesUtil.putInt(PlayerVolumePolicy.KEY_GAIN_PERCENT, 40)
+        SharedPreferencesUtil.putInt(PlayerVolumePolicy.KEY_LEGACY_CURVE_VERSION, 2)
+        assertEquals(76, AppVolume.percent())
+        assertTrue(AppVolume.gain() <= 0.1906f)
+        assertTrue(AppVolume.gain() >= 0.187f)
+    }
+
     @Test fun 旧静音保留而音量加只恢复第一档() {
         SharedPreferencesUtil.putInt(PlayerVolumePolicy.KEY_GAIN_PERCENT, 0)
         assertEquals(0, AppVolume.percent())

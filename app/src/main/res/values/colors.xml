@@ -480,6 +480,7 @@
     <!-- 老版 colors.xml 原色 (含 alpha 一并还原) -->
     <color name="terminal_textwhite">#ebe0e2</color>
     <color name="terminal_bgblack">#000000</color>
+
     <!-- 粉色系：改用 B站粉鲜艳主色 #FF6699（原老版 #FBFB8787） -->
     <color name="terminal_pink">#FFFF6699</color>
     <color name="terminal_low_pink">#FFB3CA</color>

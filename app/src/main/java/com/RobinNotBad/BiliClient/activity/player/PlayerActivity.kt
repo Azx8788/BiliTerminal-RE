@@ -1,6 +1,7 @@
 package com.RobinNotBad.BiliClient.activity.player
 
 import com.RobinNotBad.BiliClient.ui.appearance.GlassStyle
+import com.RobinNotBad.BiliClient.ui.appearance.UiStyle
 import com.RobinNotBad.BiliClient.util.UiText
 
 import android.annotation.SuppressLint
@@ -109,11 +110,13 @@ import com.RobinNotBad.BiliClient.player.PlaySessionStore
 import com.RobinNotBad.BiliClient.player.PlayerQueueAuthorPolicy
 import com.RobinNotBad.BiliClient.player.IjkNativeLibs
 import com.RobinNotBad.BiliClient.player.PlayerDefaults
+import com.RobinNotBad.BiliClient.player.PlayerErrorPolicy
 import com.RobinNotBad.BiliClient.player.PlayerDisplayModePolicy
 import com.RobinNotBad.BiliClient.player.PlayerButtonSlots
 import com.RobinNotBad.BiliClient.player.PlayerButtons
 import com.RobinNotBad.BiliClient.player.PlayerNewUiController
 import com.RobinNotBad.BiliClient.player.PlayerUiSwitch
+import com.RobinNotBad.BiliClient.player.PlayerLineFailoverPolicy
 import com.RobinNotBad.BiliClient.player.PlayerLivePolicy
 import com.RobinNotBad.BiliClient.player.PlayerUiLayout
 import com.RobinNotBad.BiliClient.player.PlayerRequestPolicy
@@ -131,6 +134,7 @@ import com.RobinNotBad.BiliClient.player.SponsorSkipPrefs
 import com.RobinNotBad.BiliClient.player.LongPressSwitchPolicy
 import com.RobinNotBad.BiliClient.player.DanmakuTimestampPolicy
 import com.RobinNotBad.BiliClient.player.ViewPointSkip
+import com.RobinNotBad.BiliClient.player.PlayerSpeedPolicy
 import com.RobinNotBad.BiliClient.player.SurfaceTarget
 import com.RobinNotBad.BiliClient.service.DownloadService
 import com.RobinNotBad.BiliClient.service.PlaybackService
@@ -156,9 +160,11 @@ import com.RobinNotBad.BiliClient.util.NetworkPlaybackQuality
 import com.RobinNotBad.BiliClient.util.OptionalFeatures
 import com.RobinNotBad.BiliClient.ui.appearance.ColorScheme
 import com.RobinNotBad.BiliClient.ui.appearance.ImmersiveMode
+import com.RobinNotBad.BiliClient.ui.appearance.ThemeAttrs
 import com.RobinNotBad.BiliClient.util.SettingsKeys
 import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil
 import com.RobinNotBad.BiliClient.util.StringUtil
+import com.RobinNotBad.BiliClient.util.TerminalDialog
 import com.RobinNotBad.BiliClient.util.ToolsUtil
 import com.RobinNotBad.BiliClient.util.VideoMetaManager
 import com.RobinNotBad.BiliClient.util.view.EditorEnterKeyGuard
@@ -167,6 +173,7 @@ import master.flame.danmaku.controller.IDanmakuView
 import master.flame.danmaku.danmaku.model.BaseDanmaku
 import master.flame.danmaku.danmaku.model.IDanmakuIterator
 import master.flame.danmaku.danmaku.model.IDanmakus
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -183,6 +190,7 @@ import java.io.IOException
 import java.util.Locale
 import java.util.Timer
 import java.util.TimerTask
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.regex.Pattern
 import kotlin.math.abs
@@ -303,6 +311,17 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private lateinit var btn_download: ImageButton
     private lateinit var btn_prev_video: ImageButton
     private lateinit var btn_next_video: ImageButton
+
+    /** 放大（反馈 #293）：默认连收纳格都不进，用户摆进槽位才出现；图标随放大状态换。 */
+    private lateinit var btn_zoom: ImageButton
+
+    /**
+     * [refreshZoomIcon] 上次画出来的放大状态。
+     *
+     * 缩放过程中 [clampVideoOffset] 会被反复调用（每一帧捏合都调一次），图标状态没变时不该再
+     * 去 setImageResource——那会白白重新生成一次 Drawable 再重绘。null 表示还没画过。
+     */
+    private var zoomIconZoomed: Boolean? = null
 
     /** 睡眠定时 / 投币 / 收藏共用的那张卡片（标题与按钮行都在代码里填）。 */
     private lateinit var action_card: LinearLayout
@@ -480,8 +499,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     /** 「已锁 1 倍速」的提示只弹一次，别让切清晰度这种重建反复打扰。 */
     private var externalAudioSpeedHintShown = false
 
-    /** 锁之前用户选的倍速档位（speed_values 下标）；-1 = 没记过。解锁时还回去。 */
-    private var speedBeforeExternalAudioLock = -1
+    /**
+     * 锁之前用户选的倍速（真值，不是档位下标）；-1 = 没记过。解锁时还回去。
+     *
+     * 反馈 #287 起倍速可以是任意数值（如 1.37），下标表达不了，所以这里存 Float。
+     */
+    private var speedBeforeExternalAudioLock = -1f
 
     /**
      * 外挂音轨此刻是否真的在跑（由 [syncExternalAudioPlayback] / [playerPause] 维护）。
@@ -706,6 +729,13 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private var positionBackjumpLogMs: Long = 0
     private var lastMediaSessionSecond: Int = -1 // 上次上报 MediaSession 的整秒数，用于抑制重复 Binder IPC
     private var progress_history: Long = 0
+    /**
+     * 「从指定位置起播」的目标位置（毫秒，0 = 没有）。来自 AI 总结章节、评论区时间戳这类
+     * 用户明确点的时间点，与 progress_history（观看历史）不是一回事：它优先级更高，
+     * 且只在第一次 onPrepared 用一次——切 P、换清晰度都会再走一次 onPrepared，
+     * 留着重放会把用户一次次拽回同一个位置。
+     */
+    private var pendingExplicitSeekMs: Long = 0
     private var progress_str: String = ""
     /**
      * 本页是一次「系统重建」（走了 onSaveInstanceState 恢复）而非首次进入。
@@ -823,8 +853,19 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private lateinit var swipe_seek_overlay: View
     private lateinit var swipe_seek_text: TextView
 
+    /**
+     * 滑条的 8 个档位。反馈 #287 起它不再是「全部可选值」，只是滑条刻度；
+     * 真值可以是任意 0.25~4.0 的数值（见 [applySpeed]），标签由 [PlayerSpeedPolicy.label] 生成。
+     */
     private val speed_values = floatArrayOf(0.5F, 0.75F, 1.0F, 1.25F, 1.5F, 1.75F, 2.0F, 3.0F)
-    private val speed_strs = arrayOf("x 0.5", "x 0.75", "x 1.0", "x 1.25", "x 1.5", "x 1.75", "x 2.0", "x 3.0")
+
+    /**
+     * 当前真正生效的倍速。
+     *
+     * 为什么必须单独记：自定义值（如 1.37）在滑条上没有对应档位，靠 `speed_values[progress]`
+     * 反查会得到 1.25 或 1.5，长按加速结束、外挂音轨解锁这类「还回去」的场景就会还错。
+     */
+    private var currentSpeed = PlayerSpeedPolicy.DEFAULT_SPEED
 
     private var finishWatching = false
     // 播放器错误态：onError 里置位。
@@ -832,6 +873,17 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     // （ijkplayer-java/.../IjkMediaPlayer.java:1013-1017），于是"解码/加载失败"被伪装成"这集播完"，
     // 还会自动跳下一 P。置位后 controlVideo() 会把"点播放"当成重试，走 retryAfterPlayerError() 重新载入。
     private var playerError = false
+
+    // ---- -10000 的自动重试预算（26.11.30，反馈 #335）----
+    // 在线视频遇到"线路没给数据"这类错误时先静默重试，重试用尽才弹引导。判据在 PlayerErrorPolicy，
+    // 这里只放状态。预算会在"真的又播起来一段"之后归还（见 checkStall），否则一次坏节点会吃掉整集的预算。
+    /** 本轮已经自动重试过几次 */
+    private var autoRetryUsed = 0
+    /** 上一次自动重试时的播放位置，用于判断"是不是真的播起来了" */
+    private var autoRetryBaselineMs = 0L
+    /** 本轮是否已经弹过引导：同一串 onError 回调不许连弹 */
+    private var retryGuideShown = false
+
     private var loop_enabled: Boolean = false
     private var auto_next_enabled = false
 
@@ -853,6 +905,17 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     /** 直播候选地址表与当前下标（由 LiveInfoActivity 经 PlayerData/Intent 传入） */
     private var liveUrlCandidates: ArrayList<String> = ArrayList()
     private var liveCandidateIndex: Int = 0
+
+    /**
+     * 点播的候选线路表（主线路在前 + 同一次 playurl 的 `backup_url`），由
+     * PlayerApi.buildTerminalPlayerIntent 随 Intent 带进来（反馈 #381）。
+     * 出错时先在这张表里换线，换完了才回头重新取流。
+     */
+    private var videoUrlCandidates: ArrayList<String> = ArrayList()
+    /** 本次播放试过的点播线路地址，换线时跳过；重新取流后清空（地址全变了） */
+    private val videoLineTried = HashSet<String>()
+    /** 本次播放已确认「不给数据」的 host；重新取流时按它避开同一台机器，记忆保留到本次播放结束 */
+    private val videoDeadHosts = HashSet<String>()
 
     /** 停滞多久算"卡死"：直播比点播更早介入（直播没有"等缓冲"的价值，越等越落后） */
     private val stallTimeoutMs: Long get() = if (isLiveMode) 20_000L else 30_000L
@@ -1301,6 +1364,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
                 intent.getLongExtra("epid", 0L) > 0L
 
         progress_history = intent.getIntExtra("progress", 0).toLong()
+        pendingExplicitSeekMs = intent.getIntExtra("seek_to_ms", 0).toLong()
         Logu.d("history", progress_history.toString())
 
         isLiveMode = intent.getBooleanExtra("live_mode", false)
@@ -1310,6 +1374,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         if (isLiveMode && liveUrlCandidates.isNotEmpty()) {
             liveCandidateIndex = liveUrlCandidates.indexOf(video_url.orEmpty()).takeIf { it >= 0 } ?: 0
             Logu.d("直播候选", "${liveUrlCandidates.size} 条，当前 $liveCandidateIndex")
+        }
+        // 点播候选线路表（反馈 #381）：同一次 playurl 的主线路 + backup_url。旧 Intent 没有这张表，
+        // 缺失时只剩「重新取流」一条路，行为与改动前一致。
+        videoUrlCandidates = intent.getStringArrayListExtra("url_candidates") ?: ArrayList()
+        if (!isLiveMode && videoUrlCandidates.isNotEmpty()) {
+            Logu.d("线路候选", "${videoUrlCandidates.size} 条")
         }
         // 待解析的备用片源：地址还没来，但内容一定是在线流（不是本地文件），
         // 所以这里先按在线处理；解析成功后会补上真实 url（见 beginPendingThirdPartyResolve）
@@ -1438,6 +1508,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         swipeSeekEnabled = SharedPreferencesUtil.getBoolean(SettingsKeys.PLAYER_SWIPE_SEEK, false)
         val noSwipe = swipeSeekEnabled || !backKeyExitEnabled()
         setTheme(ColorScheme.themeResId(theme, noSwipe = noSwipe))
+        // 界面风格（Material 3 / 经典）：播放器恒暗色（ColorMode 的 forceDark 取上下文），故 light 固定
+        // false，与「颜色模式」无关；覆盖层换的是播放器皮肤属性与卡片/按钮样式，见 UiStyle。
+        UiStyle.applyTo(this, light = false)
         super.onCreate(savedInstanceState)
 
         // 「播放默认值 → 屏幕方向」：横屏/竖屏立即生效；「按视频分辨率选择」要先拿到视频宽高
@@ -1702,6 +1775,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         btn_download = findViewById(R.id.btn_download)
         btn_prev_video = findViewById(R.id.btn_prev_video)
         btn_next_video = findViewById(R.id.btn_next_video)
+        btn_zoom = findViewById(R.id.btn_zoom)
         action_card = findViewById(R.id.action_card)
         action_card_title = findViewById(R.id.action_card_title)
         action_card_options = findViewById(R.id.action_card_options)
@@ -2029,6 +2103,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         PlayerButtons.DOWNLOAD -> btn_download
         PlayerButtons.PREV_VIDEO -> btn_prev_video
         PlayerButtons.NEXT_VIDEO -> btn_next_video
+        PlayerButtons.ZOOM -> btn_zoom
         else -> null
     }
 
@@ -2300,6 +2375,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
                 layout_video.scaleY = 1f
                 layout_video.x = video_origX
                 layout_video.y = video_origY
+                refreshZoomIcon()
             }
             PlayerDoubleTapPolicy.Action.TOGGLE_PLAYBACK -> {
                 if (isPlaying) playerPause()
@@ -2739,8 +2815,10 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         btn_download.setOnClickListener { startDownloadCurrentVideo() }
         btn_prev_video.setOnClickListener { playPreviousVideo() }
         btn_next_video.setOnClickListener { playNextVideo() }
+        btn_zoom.setOnClickListener { toggleVideoZoom() }
         refreshSleepTimerIcon()
         refreshLikeIcon()
+        refreshZoomIcon()
     }
 
     /** 点赞 / 投币 / 收藏 / 下载只对在线视频有意义：直播没有稿件，本地文件没有 aid。 */
@@ -2785,7 +2863,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         row.gravity = Gravity.CENTER
         row.isEnabled = enabled
         row.alpha = if (enabled) 1f else 0.6f
-        row.setBackgroundResource(R.drawable.background_card_borderless)
+        // 按压态底色跟界面风格走：M3 取 player_m3_action_background，经典取 background_card_borderless
+        val actionBackground = ThemeAttrs.drawableRes(this, R.attr.playerActionBackground)
+        if (actionBackground != 0) row.setBackgroundResource(actionBackground)
         row.layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             resources.getDimensionPixelSize(R.dimen.touch_min)
@@ -3329,6 +3409,27 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         }
     }
 
+    /**
+     * 这条地址该带哪些请求头。播放器加载与「换线前的探测」必须用同一份：探测要是少了 Referer/Cookie，
+     * 拿到的 403 未必是线路真死，换线就会把好线路当成坏的（反馈 #381）。
+     */
+    private fun headersFor(url: String): HashMap<String, String> {
+        // Referer 与 Cookie 分开判（26.11.04）：B 站 playurl 高峰会返回 mcdn/PCDN 直链
+        // （*.edge.mountaintoys.cn 等），这些 host 不在 isBilibiliHost 白名单里，但防盗链
+        // 仍然要 Referer，缺了直接 403 → IJK 报 -10000。Cookie 是凭证，继续按白名单门控。
+        // 判据与理由见 player/PlayerRequestPolicy。
+        val bilibiliHost = isBilibiliHost(url)
+        return PlayerRequestPolicy.buildHeaders(
+            thirdParty = PlayerRequestPolicy.isThirdPartySource(isLiveMode, aid, cid, bilibiliHost),
+            bilibiliHost = bilibiliHost,
+            // Cookie 只发给 https：NSC 允许 bilibili 系域走明文，只按 host 门控会在明文直链上泄露凭证。
+            secure = url.startsWith("https://", ignoreCase = true),
+            cookies = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, ""),
+            thirdPartyReferer = intent.getStringExtra("third_party_referer"),
+            thirdPartyUserAgent = intent.getStringExtra("third_party_user_agent")
+        )
+    }
+
     private fun MPPrepare(nowurl: String) {
         // 重载期间不能让上一轮的外部音频继续出声；onPrepared 会按新媒体轨道重新选择。
         releaseAudioTrack()
@@ -3344,21 +3445,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
             runOnUiThread { loading_text0.text = UiText.of("载入视频中") }
         try {
             if (isOnlineVideo) {
-                // Referer 与 Cookie 分开判（26.11.04）：B 站 playurl 高峰会返回 mcdn/PCDN 直链
-                // （*.edge.mountaintoys.cn 等），这些 host 不在 isBilibiliHost 白名单里，但防盗链
-                // 仍然要 Referer，缺了直接 403 → IJK 报 -10000。Cookie 是凭证，继续按白名单门控。
-                // 判据与理由见 player/PlayerRequestPolicy。
-                val bilibiliHost = isBilibiliHost(nowurl)
-                val headers = PlayerRequestPolicy.buildHeaders(
-                    thirdParty = PlayerRequestPolicy.isThirdPartySource(isLiveMode, aid, cid, bilibiliHost),
-                    bilibiliHost = bilibiliHost,
-                    // Cookie 只发给 https：NSC 允许 bilibili 系域走明文，只按 host 门控会在明文直链上泄露凭证。
-                    secure = nowurl.startsWith("https://", ignoreCase = true),
-                    cookies = SharedPreferencesUtil.getString(SharedPreferencesUtil.cookies, ""),
-                    thirdPartyReferer = intent.getStringExtra("third_party_referer"),
-                    thirdPartyUserAgent = intent.getStringExtra("third_party_user_agent")
-                )
-                ijkPlayer!!.setDataSource(nowurl, headers)
+                ijkPlayer!!.setDataSource(nowurl, headersFor(nowurl))
             } else
                 ijkPlayer!!.setDataSource(nowurl)
         } catch (e: IOException) {
@@ -3454,28 +3541,10 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
 
         ijkPlayer!!.setOnErrorListener { failedPlayer, what, extra ->
             if (destroyed || failedPlayer !== ijkPlayer) return@setOnErrorListener true
-            val EReport = UiText.of("播放器可能遇到错误！\n错误码：") + what + UiText.of("\n附加：") + extra
-            Logu.e("ijk-err", EReport)
             // 返回 false 会被 IjkMediaPlayer 改判成 onCompletion（IjkMediaPlayer.java:1013-1017），
             // 用户看到的是"这集看完了"并自动跳下一 P，而实际是解码/加载失败。
-            // 必须返回 true 阻断该改判，并记录错误态：点播放键时 controlVideo() 会走重新载入重试。
-            val firstError = !playerError
-            playerError = true
-            if (!destroyed) {
-                // 只在第一次出错时提示，避免 IJK 连续回调 onError 时 toast 刷屏
-                if (firstError) MsgUtil.showMsgLong(EReport)
-                runOnUiThread {
-                    isPlaying = false
-                    releaseAudioTrack()
-                    if (hasDanmaku && mDanmakuView != null) mDanmakuView!!.pause()
-                    btn_control.setImageResource(R.drawable.btn_player_play)
-                    // 报错后不会继续出声：焦点要还回去，否则别的应用起播会被系统判成两个应用同时出声
-                    abandonAudioFocus()
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && mediaSession != null) {
-                        updateMediaSessionPlaybackState()
-                    }
-                }
-            }
+            // 必须返回 true 阻断该改判；错误态与后续处置都在 handlePlayerError 里。
+            handlePlayerError(what, extra)
             true
         }
 
@@ -3575,10 +3644,32 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private fun applyDefaultSpeed() {
         val speed = PlayerDefaults.resolveSpeed(
             SharedPreferencesUtil.getString(SettingsKeys.PLAYER_DEFAULT_SPEED, "1.0"),
-            SharedPreferencesUtil.getFloat(SettingsKeys.PLAYER_LAST_SPEED, 1.0f)
+            SharedPreferencesUtil.getFloat(SettingsKeys.PLAYER_LAST_SPEED, 1.0f),
+            SharedPreferencesUtil.getFloat(SettingsKeys.PLAYER_DEFAULT_SPEED_CUSTOM, PlayerSpeedPolicy.DEFAULT_SPEED)
         )
-        seekbar_speed.progress = speed_values.indexOfFirst { abs(it - speed) < 0.001f }.takeIf { it >= 0 } ?: 2
-        applySpeedFromSeekbar()
+        // 反馈 #287：自定义值（如 1.37）在滑条上没有档位，吸附到最近的一档，文字仍显示真值。
+        seekbar_speed.progress = PlayerSpeedPolicy.nearestIndex(speed, speed_values)
+        applySpeed(speed)
+    }
+
+    /**
+     * 倍速的唯一出口：钳制 → 记进 [currentSpeed] → 文字、播放器、弹幕三处一起改。
+     *
+     * 为什么需要它（反馈 #287）：改造前倍速只能从滑条下标反查 [speed_values]，自定义数值根本
+     * 表达不出来。一旦「真值」与「档位」是两件事，就必须有一个地方统一钳制与显示，否则用户
+     * 填 1.375 会看到「x 1.38」却按 1.375 播——显示与听到的不一致。
+     *
+     * @param persist 只有用户自己动过才写「沿用上次」的记录位；默认值、解锁还原都不该改写它。
+     */
+    private fun applySpeed(raw: Float, persist: Boolean = false) {
+        val speed = PlayerSpeedPolicy.clamp(raw)
+        currentSpeed = speed
+        val label = PlayerSpeedPolicy.label(speed)
+        text_speed.text = label
+        text_newspeed.text = label
+        ijkPlayer?.setSpeed(speed)
+        danmakuManager?.setSpeed(speed)
+        if (persist) SharedPreferencesUtil.putFloat(SettingsKeys.PLAYER_LAST_SPEED, speed)
     }
 
     /**
@@ -3589,10 +3680,48 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
      */
     private fun applySpeedFromSeekbar() {
         val index = seekbar_speed.progress.coerceIn(0, speed_values.size - 1)
-        text_speed.text = speed_strs[index]
-        text_newspeed.text = speed_strs[index]
-        ijkPlayer?.setSpeed(speed_values[index])
-        danmakuManager?.setSpeed(speed_values[index])
+        applySpeed(speed_values[index])
+    }
+
+    /**
+     * 反馈 #287：输入自定义倍速（0.25 ~ 4.0，最多两位小数）。
+     *
+     * 入口两个：长按顶栏的倍速文字；点新 UI 里那个独立的小字（[text_newspeed]）。
+     * 输入框必须 `digitsOnly = false`——过滤模式下小数点会被吃掉，1.5 根本打不出来。
+     *
+     * 解析失败重开一次并把用户原话带回去，省得重敲；超出范围不拒绝，钳制后提示一声再生效。
+     *
+     * @param initialText 预填值。
+     */
+    private fun showSpeedInputDialog(initialText: String = PlayerSpeedPolicy.inputText(currentSpeed)) {
+        // 直播没有倍速概念；音轨分离的缓存只能 1x（反馈 #231），别让用户白填一遍。
+        if (isLiveMode) return
+        if (externalAudioSpeedLocked) {
+            MsgUtil.showMsg(UiText.of(getString(R.string.msg_player_external_audio_speed_rejected)))
+            return
+        }
+        TerminalDialog.input(
+            this,
+            title = getString(R.string.player_speed_custom_title),
+            hint = getString(R.string.player_speed_custom_hint),
+            initialText = initialText,
+            digitsOnly = false,
+            confirmText = getString(R.string.player_speed_custom_confirm)
+        ) { text ->
+            val parsed = PlayerSpeedPolicy.parse(text)
+            if (parsed == null) {
+                MsgUtil.showMsg(UiText.of(getString(R.string.player_speed_custom_invalid)))
+                showSpeedInputDialog(text.trim())
+                return@input
+            }
+            val speed = PlayerSpeedPolicy.clamp(parsed)
+            if (abs(speed - parsed) > 0.001f) {
+                MsgUtil.showMsg(getString(R.string.player_speed_custom_clamped, PlayerSpeedPolicy.label(speed)))
+            }
+            seekbar_speed.progress = PlayerSpeedPolicy.nearestIndex(speed, speed_values)
+            applySpeed(speed, persist = true)
+            layout_speed.visibility = View.GONE
+        }.show()
     }
 
     /**
@@ -3811,6 +3940,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
             if (stallRetryCount > 0 && video_now - stallRetryPosition >= STALL_RECOVERED_MS) {
                 stallRetryCount = 0
                 stallGaveUp = false
+            }
+            // -10000 的自动重试同理：重试之后能连续播一段，说明这条线路是好的，
+            // 后面再遇到坏节点还应该能静默重试（否则一集里遇上两次坏节点就直接甩引导了）。
+            if (autoRetryUsed > 0 && video_now - autoRetryBaselineMs >= STALL_RECOVERED_MS) {
+                autoRetryUsed = 0
+                retryGuideShown = false
             }
             return
         }
@@ -4692,6 +4827,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         // 上一次播放器报错后，用户按播放键的真实意图是"再试一次"，而不是"从暂停处继续"。
         // 不加这个分支的话，playerError 状态下只会对一个已经停住的播放器调 resume，界面毫无反应。
         if (playerError) {
+            // 用户主动点的重试：预算是新的，否则点一下播放键就立刻又弹引导
+            autoRetryUsed = 0
+            retryGuideShown = false
             retryAfterPlayerError()
             autohideReset()
             return
@@ -4778,6 +4916,335 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         }
     }
 
+    /**
+     * 开播入口：地址有效才交给播放器（26.11.30，反馈 #335）。
+     *
+     * 以前这里是 video_url?.let { MPPrepare(it) }。地址为空串时 isOnlineVideo 判不出来，
+     * 会被当成本地路径 setDataSource("")，直接吃一个 -10000 —— 用户看到的就是那句无解的
+     * 「错误码：-10000」。空地址在这里就拦下，改成能看懂的引导。
+     */
+    private fun startPrepare(url: String?) {
+        if (!PlayerErrorPolicy.isBlankUrl(url)) {
+            MPPrepare(url!!)
+            return
+        }
+        Logu.e(
+            "ijk-err",
+            PlayerErrorPolicy.describeContext(
+                url, isOnlineVideo, isLiveMode, currentQuality, mid != 0L,
+                PlayerErrorPolicy.WHAT_UNKNOWN, 0
+            )
+        )
+        showErrorGuide(PlayerErrorPolicy.Kind.NO_URL, 0, 0)
+    }
+
+    /**
+     * 播放器 onError 的统一入口（26.11.30，反馈 #335 的 -10000）。
+     *
+     * 旧实现只弹一句「错误码：-10000」，用户能做的只有退出；而反馈里那句「有时可以通过多次尝试
+     * 播放解决」说明这类错误多半只是分配到的线路没给数据，重新取流换个节点就恢复了。所以这里：
+     * 记错误态（controlVideo 见到它会把「点播放」当重试）→ 有预算就静默重试 → 预算用完才弹引导。
+     */
+    private fun handlePlayerError(what: Int, extra: Int) {
+        // IJK 出错后可能连续回调：UI 停止每次都做，但「重试 / 引导」的决策只做第一次
+        val firstError = !playerError
+        playerError = true
+
+        val kind = PlayerErrorPolicy.classify(
+            what = what,
+            extra = extra,
+            isOnline = isOnlineVideo,
+            hasUrl = !PlayerErrorPolicy.isBlankUrl(video_url)
+        )
+        // 两条日志：一条留原始错误码（与历史日志对得上），一条留现场。现场只含地址轮廓
+        // （scheme/host/是否 PCDN/清晰度/登录态），不含签名与 Cookie —— 反馈里往往只有一句
+        // 「错误码 -10000」，这条日志是唯一能判断"取流失败还是节点失败"的信息。
+        Logu.e("ijk-err", UiText.of("播放器可能遇到错误！\n错误码：") + what + UiText.of("\n附加：") + extra)
+        Logu.e(
+            "ijk-err",
+            PlayerErrorPolicy.describeContext(
+                url = video_url,
+                isOnline = isOnlineVideo,
+                isLive = isLiveMode,
+                quality = currentQuality,
+                loggedIn = mid != 0L,
+                what = what,
+                extra = extra
+            )
+        )
+
+        if (!destroyed) {
+            runOnUiThread {
+                isPlaying = false
+                releaseAudioTrack()
+                if (hasDanmaku && mDanmakuView != null) mDanmakuView!!.pause()
+                btn_control.setImageResource(R.drawable.btn_player_play)
+                // 报错后不会继续出声：焦点要还回去，否则别的应用起播会被系统判成两个应用同时出声
+                abandonAudioFocus()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP && mediaSession != null) {
+                    updateMediaSessionPlaybackState()
+                }
+            }
+        }
+
+        if (!firstError || destroyed) return
+
+        val canAutoRetry = PlayerErrorPolicy.isRetryableKind(kind) &&
+            PlayerErrorPolicy.shouldAutoRetry(isOnlineVideo, autoRetryUsed)
+        if (canAutoRetry) {
+            autoRetryUsed++
+            autoRetryBaselineMs = video_now.toLong()
+            Logu.d("ijk-err", "自动重试 " + autoRetryUsed + "/" + PlayerErrorPolicy.MAX_AUTO_RETRY + "（" + kind + "）")
+            MsgUtil.showMsg(
+                getString(R.string.player_port_err_retrying, autoRetryUsed, PlayerErrorPolicy.MAX_AUTO_RETRY)
+            )
+            autoRetryAfterPlayerError(autoRetryUsed, kind)
+        } else {
+            showErrorGuide(kind, what, extra)
+        }
+    }
+
+    /**
+     * 静默重试：**换线路 / 重新取流**，不是拿同一条地址重建播放器。
+     *
+     * 为什么不能原地重建：-10000（SOURCE_REJECTED）是"这条线路不给数据"，同一串地址重建多少次
+     * 都还是同一个坏节点。playurl 对同一个 cid 会给主线路 + 若干 backup_url，换一条通常就能放。
+     * 所以自动重试分两档：
+     *  - 第 1 次：有候选就换线，换之前先探测（1 字节 Range GET），别把重试浪费在另一个坏节点上；
+     *  - 第 2 次：候选试尽，重新调 playurl 拿新分配，并按"避开已判死的 host"挑一条。
+     * 直播没有"重新取流"这回事（地址来自直播接口排好的候选表），换下一条线路即等价动作。
+     */
+    private fun autoRetryAfterPlayerError(attempt: Int, kind: PlayerErrorPolicy.Kind = PlayerErrorPolicy.Kind.UNKNOWN) {
+        if (isLiveMode) {
+            switchLiveCandidate()
+            return
+        }
+
+        // 记下这条线路的失败：本次播放内不再优先选它。
+        // 只有 SOURCE_REJECTED 才判 host 死——那是"这台机器不吐数据"；NETWORK 类可能只是顺手断个网，
+        // 把好 CDN 一起记死会让后面几次重试白白降级。
+        val failedUrl = video_url.orEmpty()
+        val failedHost = PlayerLineFailoverPolicy.hostOf(failedUrl)
+        if (failedUrl.isNotEmpty()) videoLineTried.add(failedUrl)
+        if (kind == PlayerErrorPolicy.Kind.SOURCE_REJECTED && failedHost.isNotEmpty()) videoDeadHosts.add(failedHost)
+
+        val canSwap = PlayerLineFailoverPolicy.shouldSwitchLine(attempt, videoUrlCandidates, videoLineTried, videoDeadHosts)
+        CenterThreadPool.run {
+            try {
+                if (canSwap && swapToWorkingLine()) return@run
+                refetchAndPlay(attempt)
+            } catch (e: Exception) {
+                Logu.e("ijk-err", "自动重试取流失败：" + e.message)
+                runOnUiThread {
+                    if (destroyed) return@runOnUiThread
+                    showErrorGuide(PlayerErrorPolicy.Kind.UNKNOWN, 0, 0)
+                }
+            }
+        }
+    }
+
+    /**
+     * 换到另一条候选线路：挑一条探测通过的再切过去。
+     *
+     * 探测失败**不**判 host 死（可能只是这一条慢），只把这条 URL 记进已试表；
+     * 最多探 [PlayerLineFailoverPolicy.MAX_PROBE_COUNT] 条，都探不通就交给调用方重新取流。
+     *
+     * @return true 表示已经切过去了，调用方不要再重新取流
+     */
+    private fun swapToWorkingLine(): Boolean {
+        var index = PlayerLineFailoverPolicy.pickNext(videoUrlCandidates, videoLineTried, videoDeadHosts)
+        var probed = 0
+        while (index in videoUrlCandidates.indices && probed < PlayerLineFailoverPolicy.MAX_PROBE_COUNT) {
+            val url = videoUrlCandidates[index]
+            videoLineTried.add(url)
+            probed++
+            if (probeLine(url)) {
+                Logu.d("线路换线", "第 " + probed + " 条候选探测通过，换到 " + PlayerLineFailoverPolicy.hostOf(url))
+                runOnUiThread {
+                    if (destroyed || isFinishing()) return@runOnUiThread
+                    MsgUtil.showMsg(UiText.of(getString(R.string.player_port_line_switching)))
+                    playUrlOnUi(url, null, "换线")
+                }
+                return true
+            }
+            Logu.w("线路换线", "候选线路探测失败：" + PlayerLineFailoverPolicy.hostOf(url))
+            index = PlayerLineFailoverPolicy.pickNext(videoUrlCandidates, videoLineTried, videoDeadHosts)
+        }
+        return false
+    }
+
+    /**
+     * 探测一条线路是否真的给数据：Range GET 前 1 字节，超时内拿到 200/206 才算可用。
+     *
+     * 为什么不能只连 TCP：-10000 时 CDN 常常"连得上但不吐数据"，必须真读一点内容。
+     * 请求头与真正播放时完全一致（同一个 [headersFor]），否则 CDN 的鉴权判断会不一样。
+     */
+    private fun probeLine(url: String): Boolean {
+        var call: Call? = null
+        var response: Response? = null
+        return try {
+            val builder = Request.Builder()
+                .url(url)
+                .get()
+                .header("Range", "bytes=0-0")
+            headersFor(url).forEach { (key, value) -> builder.header(key, value) }
+            val client = NetWorkUtil.getOkHttpInstance().newBuilder()
+                .connectTimeout(PlayerLineFailoverPolicy.PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .readTimeout(PlayerLineFailoverPolicy.PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .callTimeout(PlayerLineFailoverPolicy.PROBE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                .build()
+            call = client.newCall(builder.build())
+            response = call!!.execute()
+            val code = response!!.code()
+            val usable = code == 200 || code == 206
+            Logu.d("线路换线", "探测 " + PlayerLineFailoverPolicy.hostOf(url) + " → HTTP " + code)
+            usable
+        } catch (e: Exception) {
+            Logu.w("线路换线", "探测 " + PlayerLineFailoverPolicy.hostOf(url) + " 失败：" + e.message)
+            false
+        } finally {
+            try { response?.close() } catch (_: Exception) { }
+            try { call?.cancel() } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * 重新取流：再调一次 playurl 换一批地址（同一 cid 的 CDN 分配会变），
+     * 然后按"避开已判死的 host"挑一条开播。
+     */
+    private fun refetchAndPlay(attempt: Int) {
+        // 退避：立刻重连常常撞上同一个坏节点，等一会儿让调度换个分配
+        Thread.sleep(PlayerErrorPolicy.retryDelayMs(attempt))
+        val playerData = PlayerData()
+        playerData.aid = aid
+        playerData.cid = cid
+        playerData.title = playerTitleRaw
+        playerData.mid = mid
+        playerData.uploaderMid = uploaderMid
+        playerData.qn = currentQuality
+        playerData.pagenames = pagenames
+        playerData.cids = cids
+        playerData.currentPageIndex = currentPageIndex
+        PlayerApi.getVideo(playerData, false)
+
+        // 新一批地址：候选表整批换新，"已试"记录作废；死 host 表保留（换批不代表死 host 活了）
+        val fresh = playerData.videoUrlCandidates
+        val freshCandidates = if (fresh != null) ArrayList(fresh) else ArrayList<String>()
+        val pickedIndex = PlayerLineFailoverPolicy.pickAfterRefetch(freshCandidates, videoDeadHosts)
+        val nextUrl = (if (pickedIndex in freshCandidates.indices) freshCandidates[pickedIndex] else playerData.videoUrl).orEmpty()
+        if (PlayerErrorPolicy.isBlankUrl(nextUrl)) {
+            // 重试也拿不到地址：再重试一次是白等，直接把引导交给用户
+            Logu.e("ijk-err", "自动重试拿到空地址，放弃")
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                showErrorGuide(PlayerErrorPolicy.Kind.NO_URL, 0, 0)
+            }
+            return
+        }
+
+        runOnUiThread {
+            if (destroyed || isFinishing()) return@runOnUiThread
+            if (freshCandidates.isNotEmpty()) {
+                videoUrlCandidates = freshCandidates
+                videoLineTried.clear()
+                videoLineTried.add(nextUrl)
+            }
+            playUrlOnUi(nextUrl, playerData, "重新取流")
+        }
+    }
+
+    /**
+     * 用一条地址重建播放器并开播：换线与重新取流两条重试路径共用（必须在主线程调用）。
+     */
+    private fun playUrlOnUi(url: String, playerData: PlayerData?, note: String) {
+        playerError = false
+        // 续播位置取主线程维护的 video_now（理由同 retryAfterPlayerError）
+        val currentPosition = video_now.toLong()
+
+        releaseAudioTrack()
+        audioTrackUrl = null // 在线取流已改变媒体来源，不复用本地旧音轨。
+        ijkPlayer?.stop()
+        ijkPlayer?.release()
+        ijkPlayer = null
+
+        video_url = url
+        if (playerData != null && playerData.qnStrList != null && playerData.qnValueList != null) {
+            qnStrList = playerData.qnStrList
+            qnValueList = playerData.qnValueList
+        }
+
+        loading_info.visibility = View.VISIBLE
+        anim_loading!!.start()
+        loading_text0.text = UiText.of(getString(R.string.player_port_reload))
+        isPrepared = false
+        isPlaying = false
+
+        ijkPlayer = createIjkPlayerOrBail() ?: return
+        progress_history = currentPosition
+        Logu.d("线路换线", "重试开播（" + note + "）：" + PlayerLineFailoverPolicy.hostOf(url))
+        setDisplay()
+    }
+
+    /**
+     * 重试用尽后的引导：一句人话 + 至多三个动作（重试 / 换清晰度 / 退出）。
+     *
+     * 之前这里只有一句「错误码：-10000」，等于把排查丢给用户。现在至少说清"是什么问题、还能做什么"；
+     * 入口集合交给 PlayerErrorPolicy 决定（直播与本地没有换清晰度，单档视频也不给这种假选项）。
+     */
+    private fun showErrorGuide(kind: PlayerErrorPolicy.Kind, what: Int, extra: Int) {
+        if (destroyed || isFinishing()) return
+        runOnUiThread {
+            if (destroyed || isFinishing() || retryGuideShown) return@runOnUiThread
+            retryGuideShown = true
+
+            val head = when (kind) {
+                PlayerErrorPolicy.Kind.NO_URL -> getString(R.string.player_port_err_msg_no_url)
+                PlayerErrorPolicy.Kind.NO_FILE -> getString(R.string.player_port_err_msg_no_file)
+                PlayerErrorPolicy.Kind.SOURCE_REJECTED -> getString(R.string.player_port_err_msg_source)
+                PlayerErrorPolicy.Kind.NETWORK -> getString(R.string.player_port_err_msg_network)
+                PlayerErrorPolicy.Kind.DECODE -> getString(R.string.player_port_err_msg_decode)
+                PlayerErrorPolicy.Kind.UNKNOWN -> getString(R.string.player_port_err_msg_unknown)
+            }
+            val lines = mutableListOf(head)
+            // what 才是用户与日志里看到的「错误码」（-10000 就在这一位），extra 是附加码
+            val code = if (what != 0) what else extra
+            if (code != 0) lines.add(getString(R.string.player_port_err_code, code))
+            if (autoRetryUsed > 0) lines.add(getString(R.string.player_port_err_retried, autoRetryUsed))
+            if (isOnlineVideo && mid == 0L) lines.add(getString(R.string.player_port_err_login_hint))
+
+            val actions = PlayerErrorPolicy.guideActions(isOnlineVideo, isLiveMode, qnValueList?.size ?: 0)
+            val items = actions.map {
+                when (it) {
+                    PlayerErrorPolicy.Action.RETRY -> getString(R.string.player_port_err_action_retry)
+                    PlayerErrorPolicy.Action.SWITCH_QUALITY -> getString(R.string.player_port_err_action_quality)
+                    PlayerErrorPolicy.Action.EXIT -> getString(R.string.player_port_err_action_exit)
+                }
+            }
+
+            TerminalDialog.actionList(
+                this,
+                getString(R.string.player_port_err_title),
+                lines.joinToString("\n"),
+                items
+            ) { index ->
+                when (actions[index]) {
+                    PlayerErrorPolicy.Action.RETRY -> {
+                        // 用户主动重试：预算是新的，否则点一下又立刻弹回这个弹窗
+                        autoRetryUsed = 0
+                        retryGuideShown = false
+                        retryAfterPlayerError()
+                    }
+                    PlayerErrorPolicy.Action.SWITCH_QUALITY -> {
+                        autoRetryUsed = 0
+                        retryGuideShown = false
+                        showQualitySelectorCard()
+                    }
+                    PlayerErrorPolicy.Action.EXIT -> finish()
+                }
+            }.show()
+        }
+    }
+
     @SuppressLint("SetTextI18n")
     fun changeVolume(addOrCut: Boolean) {
         // 应用独立音量逐档调整；0 → 1，不再从静音直接跳到 100%。
@@ -4802,6 +5269,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
      * [PlayerVolumePolicy.sanitize] 钳到 0~100 再用于播放。
      */
     private fun initVolumePanel() {
+        // 走 AppVolume：旧线性/24 dB 曲线下的存档会在这里按响度不变迁移到 -60 dB 曲线
         volumeGainPercent = AppVolume.percent()
         text_volume_title.text = getString(R.string.setting_app_volume)
         seekbar_volume.max = PlayerVolumePolicy.MAX_PERCENT
@@ -5091,6 +5559,50 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private fun isVideoZoomed(): Boolean =
         PlayerZoomPolicy.isZoomed(layout_video.scaleX, layout_video.scaleY)
 
+    /**
+     * 放大按钮：未放大时放大到 [PlayerZoomPolicy.BUTTON_SCALE]（2 倍），已放大时复原。
+     *
+     * 判据用 [isVideoZoomed]（画面真实比例），所以用户先用手势捏到 3 倍再点按钮，点的语义仍是
+     * 「复原」——按钮图标也是按这个状态画的，两处不会各说各话。
+     *
+     * 设置里关掉「手势缩放」时整页缩放都不可用（手势链路根本没建），这里给一句提示后什么都不做：
+     * 不给按钮单独开一条「关掉设置也能放大」的后门。
+     */
+    private fun toggleVideoZoom() {
+        if (!::layout_video.isInitialized) return
+        if (!SharedPreferencesUtil.getBoolean(SettingsKeys.PLAYER_SCALE, true)) {
+            MsgUtil.showMsg(getString(R.string.msg_player_zoom_disabled))
+            return
+        }
+        if (isVideoZoomed()) {
+            layout_video.scaleX = PlayerZoomPolicy.MIN_SCALE
+            layout_video.scaleY = PlayerZoomPolicy.MIN_SCALE
+            layout_video.x = video_origX
+            layout_video.y = video_origY
+        } else {
+            val scale = PlayerZoomPolicy.clampScale(PlayerZoomPolicy.toggleTarget(false))
+            layout_video.scaleX = scale
+            layout_video.scaleY = scale
+            // 放大后边界半径不再为 0，先把位移夹一次，免得「拖到边上的 1 倍画面」直接放大后露黑边
+            clampVideoOffset()
+        }
+        refreshZoomIcon()
+    }
+
+    /**
+     * 按当前缩放状态换放大按钮的图标：未放大是「放大镜 + 加号」，已放大是「放大镜 - 减号」。
+     *
+     * 只改图标、不改显隐：按钮显不显示由用户布局决定（见 PlayerButtons.Button.overflowHidden）。
+     * 状态没变就直接返回，见 [zoomIconZoomed]。
+     */
+    private fun refreshZoomIcon() {
+        if (!::btn_zoom.isInitialized || !::layout_video.isInitialized) return
+        val zoomed = isVideoZoomed()
+        if (zoomIconZoomed == zoomed) return
+        zoomIconZoomed = zoomed
+        btn_zoom.setImageResource(if (zoomed) R.drawable.ic_player_zoom_on else R.drawable.ic_player_zoom)
+    }
+
     // ==================== 缩放诊断（反馈 #128 / #102） ====================
     // 观测代码只在这里和触摸链的几个 if 里，判读与拼装全在 PlayerZoomDiagnostics（纯函数、有单测）。
     // 开关没开时这些函数连字符串都不拼，只有一次 SharedPreferences 读取。
@@ -5266,6 +5778,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
      */
     private fun clampVideoOffset() {
         videoMoveBy(0f, 0f, trackGesture = false)
+        // 手势捏合到 1 倍或又放大，都会从这里过一遍，放大按钮的图标跟着换（反馈 #293）
+        refreshZoomIcon()
     }
 
     private fun playerPause() {
@@ -6020,7 +6534,7 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
             onReadyForPrepare = { target ->
                 // surface 就绪且正在等开播：挂载后立即 prepare
                 attachSurface(target)
-                video_url?.let { MPPrepare(it) }
+                startPrepare(video_url)
             },
             onSurfaceReattached = { target ->
                 // surface 重建（例如退到后台再回来）：播放器已经 prepare 过，只重新挂上，
@@ -6229,12 +6743,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
                     return
                 }
                 if (fromUser) {
-                    text_newspeed.text = speed_strs[position]
-                    text_speed.text = speed_strs[position]
-                    ijkPlayer?.setSpeed(speed_values[position])
-                    danmakuManager?.setSpeed(speed_values[position])
-                    // 「播放默认值 → 倍速 = 沿用上次」的记录位：只有用户自己调过才算"上次用过的"。
-                    SharedPreferencesUtil.putFloat(SettingsKeys.PLAYER_LAST_SPEED, speed_values[position])
+                    // 反馈 #287：滑条只决定「最近档位」，真值统一交给 applySpeed（它同步文字、弹幕并落存档）。
+                    applySpeed(speed_values[position.coerceIn(0, speed_values.size - 1)], persist = true)
                 }
             }
 
@@ -7185,10 +7695,8 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
     private fun endLongPressBoost() {
         if (!onLongClick) return
         onLongClick = false
-        val normalSpeed = speed_values[seekbar_speed.progress]
-        ijkPlayer?.setSpeed(normalSpeed)
-        danmakuManager?.setSpeed(normalSpeed)
-        text_speed.text = speed_strs[seekbar_speed.progress]
+        // 反馈 #287：还回去的是用户真正选的那个倍速，不一定是滑条档位（可能是 1.37）。
+        applySpeed(currentSpeed)
         // 长按提示只在控制栏可见时保留（showcon 会自己放出来）；控制栏收着就跟着收掉，
         // 否则松手后「x 3.0」会孤零零挂在画面上，直到下一次自动隐藏。
         if (layout_top.visibility != View.VISIBLE) text_speed.visibility = View.GONE
@@ -7402,9 +7910,9 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
      */
     private fun lockSpeedForExternalAudio() {
         externalAudioSpeedLocked = true
-        val current = seekbar_speed.progress
-        if (current != speedNormalIndex) {
-            if (speedBeforeExternalAudioLock < 0) speedBeforeExternalAudioLock = current
+        // 反馈 #287：判的是真值不是下标——自定义 1.02 之类也要被按回 1x 并记住。
+        if (abs(currentSpeed - 1.0f) > 0.001f) {
+            if (speedBeforeExternalAudioLock < 0f) speedBeforeExternalAudioLock = currentSpeed
             seekbar_speed.progress = speedNormalIndex
             applySpeedFromSeekbar()
         }
@@ -7425,10 +7933,10 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         if (!externalAudioSpeedLocked) return
         externalAudioSpeedLocked = false
         val restore = speedBeforeExternalAudioLock
-        speedBeforeExternalAudioLock = -1
-        if (restore in 0 until speed_values.size && restore != seekbar_speed.progress) {
-            seekbar_speed.progress = restore
-            applySpeedFromSeekbar()
+        speedBeforeExternalAudioLock = -1f
+        if (restore > 0f && abs(restore - currentSpeed) > 0.001f) {
+            seekbar_speed.progress = PlayerSpeedPolicy.nearestIndex(restore, speed_values)
+            applySpeed(restore)
         }
     }
 
@@ -8823,6 +9331,10 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         releaseDanmaku()
 
         video_url = newVideoUrl
+        // 换了分P/文件就是另一条流：旧候选表与"已试线路"作废（新页面的地址由调用方重新给进来）；
+        // 死 host 的记忆保留——它是"这台机器本次播放内不给数据"，与哪一分P 无关
+        videoUrlCandidates = ArrayList()
+        videoLineTried.clear()
         danmaku_url = newDanmakuUrl
         // 切P 后本地视频的目录与落盘去重都要跟着换：每个分P 各有自己的 `.video_meta.json`，
         // 沿用上一P 的目录会把这一P 的位置写进别人的文件
@@ -9034,6 +9546,10 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
                     ijkPlayer?.release()
 
                     video_url = playerData.videoUrl
+                    // 切清晰度=重新取流，新清晰度是另一批地址：候选表整批换新，旧的"已试"记录作废
+                    videoUrlCandidates = if (playerData.videoUrlCandidates != null) ArrayList(playerData.videoUrlCandidates) else ArrayList()
+                    videoLineTried.clear()
+                    playerData.videoUrl?.let { videoLineTried.add(it) }
                     currentQuality = newQuality
 
                     if (playerData.qnStrList != null && playerData.qnValueList != null) {
@@ -9513,6 +10029,10 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
 
                     cid = targetCid
                     video_url = playerData.videoUrl
+                    // 互动视频跳转换了 cid：候选表整批换新，"已试"记录作废
+                    videoUrlCandidates = if (playerData.videoUrlCandidates != null) ArrayList(playerData.videoUrlCandidates) else ArrayList()
+                    videoLineTried.clear()
+                    playerData.videoUrl?.let { videoLineTried.add(it) }
                     danmaku_url = playerData.danmakuUrl
                     setPlayerTitle(newData.title)
                     videoTitle = newData.title
@@ -9814,7 +10334,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         if (isAudioOnlyMode) updateAudioOnlyUI()
 
         if (!isLiveMode) {
+            // ⓪ 用户点了某个时间点（AI 总结章节 / 评论区时间戳）：它就是最终位置，
+            //    压过下面两种历史进度，也不受"从上次位置播放"开关影响。取用后立刻清零。
+            val explicitSeek = pendingExplicitSeekMs
+            pendingExplicitSeekMs = 0L
             val resumeTarget = when {
+                explicitSeek > 0 -> explicitSeek
                 // ① 系统重建本页：必须回到原位，且不受"从上次位置播放"开关影响
                 restoredFromSaveState -> progress_history
                 // ② 首次进入且开关开启：按历史进度续播
@@ -9830,11 +10355,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
             // 同时要更新 video_now（markSeekTarget）：它现在是媒体时钟的时间源（bindMediaClock），
             // 不更新的话弹幕会先按旧位置推进一段再被吸附回来，肉眼就是起播闪一下。
             markSeekTarget(resumeTarget)
-            if (resumeTarget > 5) {
+            // 显式定位不做「>5 秒才算」的过滤：评论区里 0:02 这种短时间戳也是用户明确指的
+            if (resumeTarget > 5 || explicitSeek > 0) {
                 ijkPlayer!!.seekTo(resumeTarget)
                 Logu.d("进度跳转", resumeTarget.toString())
                 // 只有"按历史进度续播"才提示；恢复现场（系统重建）不该再提示一次
-                if (!restoredFromSaveState) runOnUiThread { MsgUtil.showMsg(UiText.of("已从上次的位置播放")) }
+                if (explicitSeek <= 0 && !restoredFromSaveState) runOnUiThread { MsgUtil.showMsg(UiText.of("已从上次的位置播放")) }
             }
             if (hasDanmaku && mDanmakuView != null) mDanmakuView!!.seekTo(resumeTarget)
         }
@@ -9849,6 +10375,12 @@ class PlayerActivity : Activity(), IMediaPlayer.OnPreparedListener, OptionalFeat
         text_speed.visibility = layout_top.visibility
         if (isLiveMode) text_speed.visibility = View.GONE
         text_speed.setOnClickListener { layout_speed.visibility = View.VISIBLE }
+        // 反馈 #287：长按倍速文字直接输数值；新 UI 那个小字是独立控件，点它也能进。
+        text_speed.setOnLongClickListener {
+            showSpeedInputDialog()
+            true
+        }
+        text_newspeed.setOnClickListener { showSpeedInputDialog() }
         layout_speed.setOnClickListener { layout_speed.visibility = View.GONE }
 
         btn_debug.setOnClickListener { showInteractionDebugDialog() }

@@ -178,6 +178,8 @@ class IjkPlayerBridge(
         }
 
         mediaPlayer = player
+        // 换清晰度/重试会再次 setDataSource：先退掉旧监听，避免同一实例挂多个回调。
+        stopObservingVolume?.invoke()
         stopObservingVolume = AppVolume.observe { percent ->
             val gain = PlayerVolumePolicy.percentToGain(percent)
             if (mediaPlayer === player) {

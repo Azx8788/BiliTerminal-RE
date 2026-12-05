@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import androidx.fragment.app.Fragment
 import com.RobinNotBad.BiliClient.model.MessageCard
 import com.RobinNotBad.BiliClient.model.VideoCard
@@ -197,6 +198,47 @@ object OptionalFeatures {
         false
     }
 
+    /**
+     * 视频详情页的「背景音乐」入口：让私有侧打开它自己的音乐详情页。
+     *
+     * 返回 true 表示私有侧已经接手；false 表示私有注入不在场（公开构建），
+     * 提示文案由调用方给——门面这一层不弹任何东西。
+     *
+     * [musicId] 非空才调用；[musicTitle] 是接口原样给的标题（可能是整句，私有侧自己归一）；
+     * [jumpUrl] 是官方 h5 详情地址，私有侧可作兜底。
+     */
+    fun openMusicDetail(context: Context, musicId: String, musicTitle: String, jumpUrl: String): Boolean = try {
+        holder?.getMethod(
+            "openMusicDetail",
+            Context::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java
+        )?.invoke(null, context, musicId, musicTitle, jumpUrl) as? Boolean ?: false
+    } catch (e: Throwable) {
+        Logu.w("OptionalFeatures", "openMusicDetail failed: " + e.message)
+        false
+    }
+
+    // ==================== 创作玩具（toy） ====================
+
+    /**
+     * 打开一条玩具链接（26.11.30）。
+     *
+     * [url] 原样交给私有侧：它自己判断这是单个玩具（`/toy/<slug>/…`）还是广场那一套
+     * （`/btoy/…`），前者开详情页、后者开广场页。
+     *
+     * 返回 true = 私有侧接手了（无论页面开没开成功）；false = 私有注入不在场，
+     * 调用方据此退回系统浏览器——公开构建里就是这个行为，用户仍然看得到玩具。
+     */
+    fun openToyFromUrl(context: Context, url: String): Boolean = try {
+        holder?.getMethod("openToyFromUrl", Context::class.java, String::class.java)
+            ?.invoke(null, context, url) as? Boolean ?: false
+    } catch (e: Throwable) {
+        Logu.w("OptionalFeatures", "openToyFromUrl failed: " + e.message)
+        false
+    }
+
     // ==================== 番剧资料（Bgm）与第三方片源：门面 ====================
     //
     // 实现全在 private/ 里；公开构建下这些方法全部是空操作 / null。
@@ -237,6 +279,21 @@ object OptionalFeatures {
             )?.invoke(null, root, title, seasonId, mediaId)
         } catch (e: Throwable) {
             Logu.w("OptionalFeatures", "attachBangumiDetails failed: " + e.message)
+        }
+    }
+
+    /**
+     * 大会员详情页：让私有侧在 [container] 里装「权益与福利」区（权益清单、大积分、卡券包）。
+     *
+     * 返回私有侧是否接手；没接手（没有 private/ 或加载失败）时调用方保留自己那段简单福利列表。
+     */
+    fun attachVipRights(activity: Activity, container: ViewGroup): Boolean {
+        return try {
+            holder?.getMethod("attachVipRights", Activity::class.java, ViewGroup::class.java)
+                ?.invoke(null, activity, container) as? Boolean ?: false
+        } catch (e: Throwable) {
+            Logu.w("OptionalFeatures", "attachVipRights failed: " + e.message)
+            false
         }
     }
 
@@ -494,6 +551,69 @@ object OptionalFeatures {
             holder?.getMethod("openMigration", Context::class.java)?.invoke(null, context)
         } catch (e: Throwable) {
             Logu.w("OptionalFeatures", "openMigration failed: " + e.message)
+        }
+    }
+
+    // ==================== 写评论页的「@ 提到用户」 ====================
+    //
+    // 入口是写评论页的一张「@ 提到用户」卡片；卡片显不显示、点下去做什么、
+    // 发送时要不要附加参数，全由私有侧决定。这里只负责转发，公开构建里恒为「没有这个功能」。
+
+    /** 私有构建才提供「@ 选人」；公开构建里写评论页那张卡整个隐藏。 */
+    fun replyMentionAvailable(): Boolean = try {
+        holder?.getMethod("hasReplyMention")?.invoke(null) as? Boolean ?: false
+    } catch (e: Throwable) {
+        false
+    }
+
+    /** 写评论页打开时调一次：把「正在回复谁」交给私有侧，由它决定要不要预先登记成一条提及。 */
+    fun onReplyCompose(activity: Activity) {
+        try {
+            holder?.getMethod("onReplyCompose", Activity::class.java)?.invoke(null, activity)
+        } catch (e: Throwable) {
+            Logu.w("OptionalFeatures", "onReplyCompose failed: " + e.message)
+        }
+    }
+
+    /** 「@」卡片点击：选人与插入正文整个交给私有侧；返回 false 表示没接手。 */
+    fun pickReplyMention(activity: Activity, editText: EditText): Boolean = try {
+        holder?.getMethod("pickReplyMention", Activity::class.java, EditText::class.java)
+            ?.invoke(null, activity, editText) as? Boolean ?: false
+    } catch (e: Throwable) {
+        false
+    }
+
+    /** 发送评论前取私有侧算出的附加查询片段；公开构建恒为空串。 */
+    fun replyMentionParams(activity: Activity, text: String): String = try {
+        holder?.getMethod("replyMentionParams", Activity::class.java, String::class.java)
+            ?.invoke(null, activity, text) as? String ?: ""
+    } catch (e: Throwable) {
+        ""
+    }
+
+    /**
+     * 短视频取流参数交给私有侧覆盖三处取值（request_from / video_mode / network）。
+     *
+     * 公开构建里没有任何实现，参数表原样保留；表里其它字段与顺序都不动。
+     */
+    fun applyStoryFeedParams(params: MutableList<Pair<String, String>>, networkKind: String) {
+        try {
+            holder?.getMethod("storyFeedParams", MutableList::class.java, String::class.java)
+                ?.invoke(null, params, networkKind)
+        } catch (e: Throwable) {
+            Logu.w("OptionalFeatures", "applyStoryFeedParams failed: " + e.message)
+        }
+    }
+
+    /** 短视频播放进度心跳；公开构建里没有这条通道，直接什么也不做。 */
+    fun reportStoryWatchHeartbeat(aid: Long, cid: Long, playedSec: Long) {
+        try {
+            holder?.getMethod(
+                "storyWatchHeartbeat",
+                java.lang.Long.TYPE, java.lang.Long.TYPE, java.lang.Long.TYPE
+            )?.invoke(null, aid, cid, playedSec)
+        } catch (e: Throwable) {
+            Logu.w("OptionalFeatures", "reportStoryWatchHeartbeat failed: " + e.message)
         }
     }
 

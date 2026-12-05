@@ -4,14 +4,18 @@ import com.RobinNotBad.BiliClient.util.UiText
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.text.TextUtils
 import android.util.Log
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.RelativeLayout
 import android.widget.TextView
+import androidx.core.widget.TextViewCompat
 import com.RobinNotBad.BiliClient.R
 import com.RobinNotBad.BiliClient.activity.base.RefreshListActivity
 import com.RobinNotBad.BiliClient.adapter.video.DownloadAdapter
@@ -25,7 +29,12 @@ import com.RobinNotBad.BiliClient.util.CenterThreadPool
 import com.RobinNotBad.BiliClient.util.DownloadListDiff
 import com.RobinNotBad.BiliClient.util.FileUtil
 import com.RobinNotBad.BiliClient.util.MsgUtil
+import com.RobinNotBad.BiliClient.util.SettingsKeys
+import com.RobinNotBad.BiliClient.util.SharedPreferencesUtil
 import com.RobinNotBad.BiliClient.util.TerminalDialog
+import com.RobinNotBad.BiliClient.util.view.RoundDownloadGauge
+import com.RobinNotBad.BiliClient.util.view.RoundGaugeGeometry
+import com.RobinNotBad.BiliClient.util.view.physicalScreenSizePx
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.Timer
@@ -35,6 +44,9 @@ class DownloadListActivity : RefreshListActivity() {
     companion object {
         @JvmStatic
         var weakRef: WeakReference<DownloadListActivity>? = null
+
+        /** 圆屏底栏单行自动缩字的下限（sp）：再小就认不出来了，宁可缩到这里为止。 */
+        private const val MIN_AUTO_TEXT_SP = 8
     }
 
     /**
@@ -68,10 +80,17 @@ class DownloadListActivity : RefreshListActivity() {
 
     // 底栏视图
     private var bottomBar: LinearLayout? = null
+    /** 圆屏弧形底栏的高度（px）；0 表示不用叠加层（方屏，或没拿到表盘尺寸）。 */
+    private var roundBarHeightPx = 0
+    /** 列表原本的底部内边距：圆屏叠加底栏时在这之上再加一圈留白。 */
+    private var listBaseBottomPadding = 0
     private var barTotalProgress: ProgressBar? = null
     private var textTotalPercent: TextView? = null
     private var textTotalSpeed: TextView? = null
     private var textTotalEta: TextView? = null
+
+    /** 圆屏专用的弧形进度条；方屏恒为 null（见 [applyRoundBottomBar]）。 */
+    private var roundGauge: RoundDownloadGauge? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,7 +109,7 @@ class DownloadListActivity : RefreshListActivity() {
 
         setupSelectionBar()
 
-        // 添加底栏到根布局
+        // 添加底栏
         val rootLayout = findViewById<View>(R.id.swipeRefreshLayout).parent as? android.view.ViewGroup
         if (rootLayout != null) {
             val barView = LayoutInflater.from(this).inflate(R.layout.download_bottom_bar, rootLayout, false)
@@ -99,10 +118,29 @@ class DownloadListActivity : RefreshListActivity() {
             textTotalPercent = barView.findViewById(R.id.text_total_percent)
             textTotalSpeed = barView.findViewById(R.id.text_total_speed)
             textTotalEta = barView.findViewById(R.id.text_total_eta)
-            rootLayout.addView(barView)
-            // 调整 SwipeRefreshLayout 使其在底栏上方
-            val swipeLp = swipeRefreshLayout.layoutParams as? RelativeLayout.LayoutParams
-            swipeLp?.addRule(RelativeLayout.ABOVE, R.id.download_bottom_bar)
+            // 圆屏（反馈 #377）：先把底栏收进圆内、把三列文字改成两行
+            applyRoundBottomBar()
+            if (roundBarHeightPx > 0) {
+                // 圆屏下底栏不占布局高度，改成叠在页面最底部的浮层：列表铺满整屏、一路透到屏幕下沿
+                val content = findViewById<android.view.ViewGroup>(android.R.id.content)
+                content.addView(
+                    barView,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM
+                    )
+                )
+                listBaseBottomPadding = recyclerView.paddingBottom
+                // 列表底部留出弧那么高：最后一条能滚到弧上方，不被弧与三行文字压住
+                recyclerView.clipToPadding = false
+                setListBottomInset(roundBarHeightPx)
+            } else {
+                rootLayout.addView(barView)
+                // 调整 SwipeRefreshLayout 使其在底栏上方
+                val swipeLp = swipeRefreshLayout.layoutParams as? RelativeLayout.LayoutParams
+                swipeLp?.addRule(RelativeLayout.ABOVE, R.id.download_bottom_bar)
+            }
         }
 
         CenterThreadPool.run {
@@ -126,7 +164,7 @@ class DownloadListActivity : RefreshListActivity() {
                         runOnUiThread { refreshProgressRows() }
                     } else {
                         // 下载已结束，隐藏底栏
-                        runOnUiThread { bottomBar?.visibility = View.GONE }
+                        runOnUiThread { setBottomBarVisible(false) }
                     }
 
                     // 更新底栏
@@ -134,6 +172,140 @@ class DownloadListActivity : RefreshListActivity() {
                 }
             }, 300, 400)
         }
+    }
+
+    /**
+     * 圆屏下把下载总进度底栏换成「弧形进度条」（反馈 #377 第二轮，参照用户给的图）。
+     *
+     * 图上的样子：进度是一条贴着表盘下沿的大弧，弧内侧一圈小刻度，末端一个白色圆点滑块。
+     * 第一版把矩形底栏收进圆的内接正方形——虽然一定不会被裁，但两端离弧边很远，看着像一块
+     * 「浮在圆里的板子」，用户直接否了，要求照图重做。
+     *
+     * <h3>弧为什么既贴得住表盘、又不会出界</h3>
+     * 弧的圆心落在「视图底边往上一个半径」处，半径由视图高度反推（见 [RoundGaugeGeometry]），
+     * 于是弧的最低点正压在视图底边上；视图本身横向铺满、底边就是底栏底边，看上去正好是表盘
+     * 下沿那一段。半径再被 `宽/2 − EDGE_MARGIN` 封顶，弧两端到左右屏幕边各留 6px 余量。
+     *
+     * <h3>三处数据竖排在弧的碗底</h3>
+     * 参考图只有弧、没有文字，但进度信息（已完成/总数、速度、预计剩余）不能丢。第一版把它们
+     * 摆在弧的上方（两行横排），用户看后要求「列起来放到圆弧的最底端」——于是改成竖排三行、
+     * 整块压在弧内侧的碗底：底栏只剩弧那么高，圆屏上列表又能多出一截。
+     *
+     * 三行顺序按「碗越往下越窄」定：百分比最长放最上，预计剩余最短放最下（宽度由
+     * [RoundGaugeGeometry.bowlHalfWidthPx] 给出）。每行都套单行自动缩字（下限
+     * [MIN_AUTO_TEXT_SP]），三行居中，不折行、也碰不到弧线。
+     *
+     * <h3>底部一个黑底也不留</h3>
+     * 底栏 XML 自带一块主题底色（?android:attr/colorBackground），铺满整条底栏；圆屏下底栏高
+     * 0.34×直径，那块黑会连弧上方、弧左右两侧一起盖住，列表被压掉一大片。圆屏分支把底栏自身与
+     * 三行文字的背景全部撤成透明：弧两侧与文字下方都直接透出列表，文字叠在列表上显示。
+     *
+     * <h3>底栏得从布局里拿出来，浮在列表上</h3>
+     * 光把底色撤掉还不够：底栏原本是列表根布局（竖排 LinearLayout）里的最后一个兄弟，列表在它
+     * 上方就结束，撤掉底色露出的是页面背景，还是黑。所以圆屏下底栏改挂到 android.R.id.content 上
+     * 当浮层（FrameLayout + Gravity.BOTTOM），列表铺满整屏一路透到屏幕下沿；同时给列表补上等于
+     * 弧高的底部留白（[setListBottomInset]），最后一条才滚得到弧上方、不被弧与文字压住。
+     * 浮层里没有可点的子 View，触摸事件会继续落到下面的列表上。
+     *
+     * <h3>方屏一点不动</h3>
+     * 开关没开就直接 return：横向进度条、三列文字、边距、字号全是原样，本轮的弧一个像素都不画。
+     */
+    private fun applyRoundBottomBar() {
+        if (!SharedPreferencesUtil.getBoolean(SettingsKeys.UI_ROUND, false)) return
+        val screen = physicalScreenSizePx(this)
+        val diameter = minOf(screen[0], screen[1])
+        val bar = bottomBar
+        val percent = textTotalPercent
+        val speed = textTotalSpeed
+        val eta = textTotalEta
+        if (bar == null || percent == null || speed == null || eta == null) return
+
+        // 弧本身就是进度：圆屏上不再显示那条横向进度条
+        barTotalProgress?.visibility = View.GONE
+        // 弧横向铺满底栏（再左右内缩只会让它离开表盘），底边也不留边——弧的最低点就压在底边上
+        (bar.layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.let { lp ->
+            lp.leftMargin = 0
+            lp.rightMargin = 0
+            lp.bottomMargin = 0
+            bar.layoutParams = lp
+        }
+        // XML 里那 6dp 底部内边距要先让掉，否则弧会被抬离底边、看着像「浮」在表盘上
+        bar.setPadding(bar.paddingLeft, bar.paddingTop, bar.paddingRight, 0)
+
+        // 三处数据从原来那一行里整体取出来，那一行自己也不要了（圆屏上不放弧外面的文字）
+        val infoRow = percent.parent as? LinearLayout ?: return
+        infoRow.removeView(percent)
+        infoRow.removeView(speed)
+        infoRow.removeView(eta)
+        bar.removeView(infoRow)
+
+        // 底栏自身那块主题底色要撤掉：它会铺满整条底栏（弧上方 + 弧左右两侧），把列表压黑一片。
+        // 弧本身不该有底——只在三行文字后面留一块，见下面 textStack 的背景。
+        bar.background = null
+        // 没有背景就没有轮廓，elevation 的投影也不该再出现（否则会在黑底位置留一圈灰影）
+        bar.elevation = 0f
+
+        val gaugeHeight = RoundGaugeGeometry.viewHeightPx(diameter)
+        // 弧和文字叠在同一块里：弧铺满整块，文字三行竖排、整体贴着碗底居中
+        val gaugeBox = FrameLayout(this)
+        val gauge = RoundDownloadGauge(this)
+        gaugeBox.addView(
+            gauge,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        val textStack = LinearLayout(this)
+        textStack.orientation = LinearLayout.VERTICAL
+        textStack.gravity = Gravity.CENTER_HORIZONTAL
+        // 文字也不铺底色：弧两侧与文字下方全部透出列表，文字直接叠在列表上
+        // 从上到下：百分比（最长，碗最宽处）→ 速度 → 预计剩余（最短，压在最窄处）
+        for (line in listOf(percent, speed, eta)) {
+            line.gravity = Gravity.CENTER_HORIZONTAL
+            textStack.addView(
+                line,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+        gaugeBox.addView(
+            textStack,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply { bottomMargin = RoundGaugeGeometry.textBlockBottomInsetPx(gaugeHeight) }
+        )
+
+        bar.addView(
+            gaugeBox,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, gaugeHeight)
+        )
+        roundGauge = gauge
+        // 记下弧高：外层要按它把底栏做成浮层，并给列表让出同样高的底部留白
+        roundBarHeightPx = gaugeHeight
+
+        // 单行 + 自动缩字：放不下就缩字号，不折行、也不横向出界
+        applySingleLineAutoSize(percent, 13)
+        applySingleLineAutoSize(speed, 12)
+        applySingleLineAutoSize(eta, 12)
+    }
+
+    /** 单行 + 自动缩字：上限 [maxSp]（即原来的字号），下限 [MIN_AUTO_TEXT_SP]。 */
+    private fun applySingleLineAutoSize(text: TextView, maxSp: Int) {
+        text.maxLines = 1
+        text.ellipsize = TextUtils.TruncateAt.END
+        TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+            text,
+            MIN_AUTO_TEXT_SP,
+            maxSp,
+            1,
+            TextViewCompat.AUTO_SIZE_TEXT_TYPE_UNIFORM
+        )
     }
 
     /**
@@ -469,12 +641,35 @@ class DownloadListActivity : RefreshListActivity() {
 
     private data class DeleteResult(val deleted: Boolean, val fileLeft: Boolean)
 
+    /**
+     * 底栏显隐。圆屏下底栏是浮在列表上的叠加层（见 [applyRoundBottomBar]），所以显隐必须同时
+     * 同步列表底部留白——否则藏起来以后列表下方空出一条弧那么高的白，浮起来以后最后一条又被弧压住。
+     * 方屏（[roundBarHeightPx] 为 0）底栏本来就占布局高度，这里只切 visibility。
+     */
+    private fun setBottomBarVisible(visible: Boolean) {
+        val bar = bottomBar ?: return
+        bar.visibility = if (visible) View.VISIBLE else View.GONE
+        if (roundBarHeightPx > 0) setListBottomInset(if (visible) roundBarHeightPx else 0)
+    }
+
+    /** 列表底部留白 = 原本的内边距 + 底栏让出的高度；传 0 表示不留白。 */
+    private fun setListBottomInset(insetPx: Int) {
+        val bottom = listBaseBottomPadding + if (insetPx > 0) insetPx else 0
+        if (recyclerView.paddingBottom == bottom) return
+        recyclerView.setPadding(
+            recyclerView.paddingLeft,
+            recyclerView.paddingTop,
+            recyclerView.paddingRight,
+            bottom
+        )
+    }
+
     private fun updateBottomBar() {
         if (bottomBar == null) return
 
         val currentSections = sections
         if (currentSections == null || currentSections.isEmpty() || !DownloadService.started) {
-            bottomBar?.visibility = View.GONE
+            setBottomBarVisible(false)
             return
         }
 
@@ -501,6 +696,8 @@ class DownloadListActivity : RefreshListActivity() {
             it.max = 1000
             it.progress = (overallProgress * 1000).toInt()
         }
+        // 圆屏的弧形进度条与横向进度条吃同一份数据（方屏时恒为 null）
+        roundGauge?.progress = overallProgress
 
         // 更新进度文本：已完成/总任务 | X% | 并行数
         val doneUnits = DownloadService.batchStats.completed + DownloadService.batchStats.failed
@@ -526,7 +723,7 @@ class DownloadListActivity : RefreshListActivity() {
         }
         textTotalEta?.text = etaStr
 
-        bottomBar?.visibility = View.VISIBLE
+        setBottomBarVisible(true)
     }
 
     private fun formatDuration(ms: Long): String {

@@ -6,9 +6,18 @@
     <!-- 千awa 的自我介绍，末尾刻意保留两个空格（原样），别顺手 trim 掉 -->
     <string name="about_dev_qianawa">"很懒，很忙，很累（  "</string>
     <string name="about_dev_kuinone_desc">Kuinone可能是迄今为止唯一一个符合RESTful API规范的苯醌</string>
-    <string name="about_say">软件名来自原神中的“虚空终端”\n最低兼容安卓5.0（API 21）\n愿你在这一方小小的屏幕中，找到属于自己的小小的快乐\n提示：长按设置中的“关于”按钮有彩蛋哦！</string>
+    <string name="about_say">软件名来自原神中的“虚空终端”\n最低兼容安卓4.4（API 19）\n愿你在这一方小小的屏幕中，找到属于自己的小小的快乐\n提示：长按设置中的“关于”按钮有彩蛋哦！</string>
     <string name="about_group_tip">哔哩终端开发团队不会对个别用户出现的个别问题进行针对性修复，不会对特殊情况下才触发的问题进行及时修复，不会保证实现不必要或难以实现的功能。\n\n另外，如果你有能力修复问题，欢迎fork终端仓库提交pr</string>
-    <string name="about_group">官网：https://biliterminal.zsapp.asia/\n如果你位于福建、河南、黑龙江等地区，您可能无法正常访问官网。\n\n交流群：1129816758</string>
+    <string name="about_group">官网：https://biliterminal.zsapp.asia/\n如果你位于福建、河南、黑龙江等地区，您可能无法正常访问官网。</string>
+    <!-- 联系方式（26.11.30）：交流群从上面那张「官网 + 交流群」合并卡里拆成两张独立卡片，
+         点一下卡片就把群号写进剪贴板（见 AboutActivity.bindGroupCopyCard）。
+         群号只写在这两条，代码里不留第二份；改群只改这里。 -->
+    <string name="about_qq_group_title">QQ 交流群</string>
+    <string name="about_qq_group_number" translatable="false">1129816758</string>
+    <string name="about_legacy_group_title">旧聊群</string>
+    <string name="about_legacy_group_number" translatable="false">GRP-A9TZLX</string>
+    <string name="about_group_copy_tip">点按复制群号</string>
+    <string name="about_group_copied">群号已复制</string>
     <string name="about_wearbili">注意：本软件仅使用了WearBili的旧版页面布局，与WearBili不存在其他关系！\n另：如果你使用的是手表且性能足够，欢迎前往使用Re:WearBili以获得更好的体验！</string>
     <string name="about_opensource">本程序完全开源，代码部分遵循GNU GPL-V3.0协议，布局（UI）部分遵循CC BY-NC-SA协议。\n你可以前往 https://gitee.com/RobinNotBad/BiliClient 获取源代码。</string>
     <string name="pagename_opensource">开源信息</string>
@@ -269,6 +278,12 @@
     <string name="btn_login_refuse">但是我拒绝</string>
     <string name="btn_emote">表情</string>
     <string name="btn_image">图片</string>
+    <string name="btn_at">@ 提到用户</string>
+    <string name="at_title">选择要 @ 的人</string>
+    <string name="at_hint">输入昵称或用户名</string>
+    <string name="at_search">搜索</string>
+    <string name="at_not_found">没找到这个人，换个关键字试试</string>
+    <string name="at_need_login">请先登录后再 @ 用户</string>
     <string name="btn_newline">换行</string>
     <string name="btn_send">发送</string>
     <string name="btn_setup_init">哔哩终端，启动！</string>
@@ -420,7 +435,72 @@
 
     <!-- 本次版本更新日志（展示在关于页，与历史日志区分） -->
     <string-array name="update_log_current">
-        <item>【26.11.23 本次更新】</item>
+        <item>【26.12.01 本次更新】</item>
+        <item>本次更新为稳定版，请大家放心更新。本次涵盖 26.11.23 以来的全部改动。</item>
+        <item>1、本次更新集中处理了社区反馈：反馈 #280～#337 共 45 条（其中问题报告 25 条、改进建议 16 条、内容反馈与其他 4 条）、崩溃报告 #399～#438 共 30 份，逐条见下面</item>
+        <item>2、外链补齐：从浏览器 / QQ / 微信点开的 B 站链接基本都能落到对应页面——视频（BV / av）、专栏（cv）、动态（opus）、用户空间（含 /video 这类子路径）、番剧（ss / ep / md）、直播间、站内搜索、b23.tv 短链；bilibili:// 开头的也能进视频页；BV / av / cv 号上限从 10 位放宽到 15 位；认不出的链接统一提示「暂时无法识别这个链接」，不再一律退回首页</item>
+        <item>3、菜单里新增「电影」</item>
+        <item>4、视频详情页新增背景音乐入口：带 BGM 的视频在简介上方出现「♪ 发现《歌名》」，点开看这首曲子；没有 BGM 的视频不显示这一行</item>
+        <item>5、播放器新增「放大」按钮：点一下放大到 2 倍、可拖动看细节，再点一下复原；它不占默认槽位，可在「播放器按钮布局」里摆进任意槽位</item>
+        <item>6、倍速支持任意数值：长按倍速文字、或点新版界面右下角的小字都能弹出输入框，1.37 这类非整档也生效；超出 0.25～4.0 按边界生效并提示</item>
+        <item>7、新增「登录记录」页：登录、续期、切号、退出、导入五个动作各记一条时间，只记动作不记凭据，列表里看不到任何 Cookie 片段</item>
+        <item>8、账号列表每条账号可以单独「检测」登录态：结论与检测时间就地刷新，检测期间按钮变「检测中…」；断网只提示「这次没测出结果」，上一次结论保留；真失效的账号显示「已失效」</item>
+        <item>9、特殊登录支持直接粘贴整段 Cookie：只要含 SESSDATA 就能登录，兼容全部B站第三方客户端的cookie导出</item>
+        <item>10、「上次看到」三处统一：缓存列表、缓存选集页、订阅合集详情都标出上次看到的位置，进页面自动滚到那一行；从播放器退回选集页标记跟着换；「继续播放」现在也认识缓存视频</item>
+        <item>11、仅音频缓存的连播与随机播放修好了：起播 / 切页模式不再错乱，连播时标题跟着换</item>
+        <item>12、卡片时长：卡片封面右下角显示时长（默认开启，可在设置里关）；缓存列表、收藏夹与订阅里的合集卡片显示各集时长之和；选集界面每个分集旁标注时长</item>
+        <item>13、下载引擎改成回退链：分片（高速）下载失败先自动关掉分片、改用单连接重试，仍失败再回退旧版下载器，任务状态会写明当前降到哪一档；降级记在本地，下一次直接从该档位开始</item>
+        <item>14、后台播放持一把 wake lock：熄屏放着不会中途停；暂停或退出播放器立刻放锁</item>
+        <item>15、短视频：上报观看时长、翻页带锚点与 build，横屏投稿不再被筛掉；快速上滑十几条不再出现重复卡片</item>
+        <item>16、私信一批：会话列表显示最后一条消息的时间；新增会话「免打扰」，去掉 15 秒轮询；粉丝团私信打通、会话项补上「标为已读」；单会话新增「聊天设置」页</item>
+        <item>17、推荐页新增「回到上一批」卡片：下拉刷新后出现在列表顶部，点一下换回上一批并回到顶部</item>
+        <item>18、没有文件选择器的手表可以贴链接下载字体：下载期间有进度弹窗，装完立刻全局生效</item>
+        <item>19、动图表情真正动起来了（单张上限 1MB，滑出屏幕就停；Android 9 以下只显示第一帧）</item>
+        <item>20、投币前先选数量：左 1 枚、右 2 枚，转载稿件只出现一个独占整行的按钮</item>
+        <item>21、「稍后再看」进主菜单（默认不启用）：从菜单进去点左上角是展开主菜单，从「我的」进去仍是返回</item>
+        <item>22、分享面板补齐：视频、直播、专栏、动态、收藏夹、番剧六处都有分享入口，可分享至动态或复制链接；动态卡片的转发图标改为点开分享面板、长按复制链接</item>
+        <item>23、直播间新增榜单三页：大航海、粉丝团、礼物价目，直播间详情页有入口</item>
+        <item>24、收藏夹支持「全选整个收藏夹」，批量删除 / 移动 / 复制，删除前有确认</item>
+        <item>25、拖动进度条时显示缩略图（新版播放器界面）</item>
+        <item>26、反馈可以带截图：最多 3 张、单张 10MB，图片经自建服务端转存；提交页、详情页与控制台都能看</item>
+        <item>27、反馈状态改成三态（待回复 / 已回复 / 已结束），新增用户结案与长线程折叠</item>
+        <item>28、崩溃报告上传前先认领，同一份不再被重复上报</item>
+        <item>29、恢复 Android 4.4（API 19）支持：minSdk 21 → 19，OkHttp 降回 3.12.13；顺带修了 4.4 / 5.x 上的一批必崩——开屏留白计算、停止下载服务、玻璃风格与高能进度条与短视频页调用高版本接口、启动 Intent 找不到处理者、低版本 inflate</item>
+        <item>30、4.4 上「网络错误」修了：游客态也会补一次访客指纹，不再被 412 拦掉；自建服务的 TLS 1.2 与信任锚也补上了</item>
+        <item>31、Android 5.1 打开缓存页必崩修了（API 25 以下跳过 MediaMuxer 重封装）</item>
+        <item>32、只有服务端明确回 -101 才算掉登录：被风控时显示「请求被拒绝，稍后再试」，点卡片是重试，不再把人赶去重新登录</item>
+        <item>33、崩溃页在暗色下「黑底 + 亮卡片 + 深色字」修了</item>
+        <item>34、视频笔记改成列表 + 图文详情，入口默认显示；笔记列表行的时间不再整段消失</item>
+        <item>35、列表多选 / 单选态去掉行首「▸ / ›」，改主色 + 加粗；多选条行高与字号对齐筛选条；缓存页多选操作栏不再折行</item>
+        <item>36、占位图统一走共享入口并缓存，修低内存机型 OOM；看图页加载失败可点重试，角标位置换回原来的排布</item>
+        <item>37、播放通知按内容指纹去重，不再每秒重发一次</item>
+        <item>38、弹幕两条：屏蔽词两侧统一归一化（全角与键帽变体不再逃逸）；切分 P 与换源后按当前来源重新装填，不再串台</item>
+        <item>39、关掉「消息数量检查」后会清掉存量未读角标；「未读一直消不掉」的口径也一起修了（角标 + 私信真 ack + 系统通知置读）</item>
+        <item>40、APP 令牌续期按到期时间排期：服务端拒绝续期时停止例行重试，不再反复踢登录</item>
+        <item>41、互动视频的调试按钮挪到左列正上方，不再被锁定 / 倍速两列压住</item>
+        <item>42、播放默认值新增「关闭」字幕档位；圆屏列表不再把「不参与效果」的行留在缩小 + 半透明状态</item>
+        <item>43、缓存三条：夹表合法为空时允许自愈元数据、拆夹 / 改名按真实目录写归属；夹内分区标题行不再当「返回」，合集起播失败降级单条；外部缓存根下多套一层容器时不再把容器名当视频标题</item>
+        <item>44、更新页：外置卷上的安装包改走两级 URI 回落，不再装不上</item>
+        <item>45、表冠兼容模式给 NestedScrollView 补滚轮兜底，修详情页表冠转不动</item>
+        <item>46、关于页说明文案的安卓版本改成实际的 4.4（API 19），并支持长按复制</item>
+        <item>47、长按搜索按钮不再只认 BV / av / cv 号：粘一整段站内链接进去也能认——bilibili://video/BV… 这种原生链接，以及省掉 https:// 的 b23.tv/xxx、夹着中文的整段分享文案都行；抠出第一条链接就跳过去，真认不出时提示「这里没有可打开的链接或 ID」，不再一声不响。</item>
+        <item>48、评论区被换行折断的长链接能点开了：UP 主评论里长网址折成两行时，以前只把前半截做成链接、点开是 404；现在先拼回整条地址再打开，显示仍是原来那样。顺带修了另一头：安卓 10 以上点开外部网页偶尔提示「没有找到能打开网页的应用」，是清单没声明查询权限、看不到浏览器。</item>
+        <item>49、「社区中心」「服务通知」的未读终于消得掉了：进这两个板块看一遍就自动标已读，长按会话也有「标为已读」；返回消息列表后那一行的未读数当场消失，不用等下次刷新。</item>
+        <item>50、缓存的刷新、删除不打架了：缓存页与文件夹页的扫描、删除、迁移、建夹改名改成同页排队串行执行，连点下拉、删完立刻退出、来回进出页面都不会交叉，列表最终一致；页面关掉之后不再往上回填。</item>
+        <item>51、增量更新：下载新版本时先取一份小补丁，在手表上把它拼成新安装包再验签安装——补丁约 2.4 MB，整包 7.5～8 MB，能省下大半流量；拼不出来或校验不过就静默退回整包，界面上只多一行「正在应用增量更新…」。只有装的是官方原样包才用得上，被商店重签过的包会一直走整包。</item>
+        <item>52、载入视频偶发失败（错误码 -10000）不再只弹一句错误码：先静默重试两次（提示「正在重试 1/2」），仍不行才给一个能点的引导——重试、换清晰度、退出，没登录时会说明登录可能更快；一次坏线路也不会再吃掉整集。</item>
+        <item>53、短视频的音量调节终于听得出差别：以前一档只挪约 0.4 dB，现在一档 10%、约 2.4 dB；有些手表会静默吞掉系统音量写入（提示的百分比在变、声音不变），检测到就自动改用应用内音量；升级后旧音量存档按响度换算成同样的响度，不会一升级就变小声。</item>
+        <item>54、关于页的联系方式拆成三张卡：官网、QQ 交流群、旧聊群；后两张点一下就复制群号并提示「群号已复制」。</item>
+        <item>55、修三处崩溃：双指缩放时两指落点重合会把 NaN 写进缩放比直接崩，现在回落 1 倍；发电榜的头像在页面已关闭、预取任务还在跑时会撞「destroyed activity」，换了取图入口；「转发给好友」在选人页停留久了、回来时页面已销毁会崩，改成拿应用级上下文，实在拿不到就放弃这次转发。</item>
+        <item>56、开着背景图（或弥散光晕）时，短视频右滑进去的详情、评论、相关推荐三页不再只剩一片纯色，背景图能透出来了。</item>
+        <item>57、伪装页（计算器）的字号会按屏幕高度自动收放：小屏上数字不再被裁掉一截，系统字体调大也按比例折算；分屏结束、圆屏留白收回之后字号能还原回去（反馈 #329）。</item>
+        <item>58、短视频播放失败时能分清原因：没登录提示「播放失败，登录后重试」，已登录仍是「加载视频失败」；换清晰度失败也一样（反馈 #306）。</item>
+        <item>59、推荐页顶部那张「回到上一批」卡片可以关掉：「设置 → 高级与实验 → 推荐」里新增开关「隐藏「回到上一批」」。开着时，下拉刷新后不再在列表最上面插那一行，直接就是新一批视频；默认关闭，行为和以前完全一样，改完开关回到推荐页刷新一次就生效，不用重启应用。</item>
+    </string-array>
+
+    <!-- 历史更新日志（按日期分组，## 开头为日期标题，之后为当日日志条目） -->
+    <string-array name="update_history_log">
+        <item>## 2026-11-23</item>
         <item>本次更新为稳定版，请大家放心更新。</item>
         <item>1、本次更新集中修复了社区反馈：反馈 #176～#266 共 30 条、崩溃报告 #212～#390 共 13 条，逐条见下面</item>
         <item>2、缓存页能直接扫到「别的分支 / 别的设备」留下的缓存：当只读来源列出来、点开就能播；单条可「迁移到本应用」</item>
@@ -485,10 +565,17 @@
         <item>61、换视频后弹幕串台、某一段永远没弹幕，修了：补拉请求带着上一个视频的 cid，旧段弹幕会落进新视频名下、还把固定某段记成「已加载」；现在按代隔离，旧请求回来一律丢弃。弹幕缓存的临时文件重名会互相覆盖、写出「文件在但读不出」的坏缓存，也一起修了（临时名加随机后缀，清理只删 5 分钟前的残留）</item>
         <item>62、下载三条：①删掉正在下的任务，它还会往已删文件里继续写（磁盘空间要等它跑完才释放），现在删了立刻停；②批次刚跑完的那一下点新下载，会永久停在「等待下载」，现在批次结束就能再启；③空间不足时反复整文件重下、白丢进度，现在下载前先查剩余空间，不够直接提示「存储空间不足：需要约 X MB，可用 Y MB」</item>
         <item>63、隐私与安全：崩溃上报的异常消息与堆栈也做脱敏（以前只脱敏日志，请求地址里的 token 会随崩溃进服务端）；播放器只对 https 直链带 Cookie，明文直链不再带；正式包不再申请「读取电话状态」权限</item>
-    </string-array>
-
-    <!-- 历史更新日志（按日期分组，## 开头为日期标题，之后为当日日志条目） -->
-    <string-array name="update_history_log">
+        <item>17、反馈页顶栏补回返回箭头（反馈 #174）</item>
+        <item>18、打开「圆屏列表」时会同时打开「圆屏适配」（它是这个效果的前置条件）并提示一句；关掉圆屏列表不会替你把它关回去（反馈 #172）</item>
+        <item>19、「跳过广告片段」（SponsorBlock）新增并补齐：自动跳过观众标注的广告 / 推广片段，六档强度、十类可逐项勾选（精彩时刻不跳）；进度条上标出待跳位置，跳过后可点「不准」让这一条以后不跳，整片都是广告的视频挂胶囊标出来，有精彩时刻的在进度条打小三角、能一键跳过去。数据来自第三方 BilibiliSponsorBlock，默认关闭</item>
+        <item>20、番剧缓存改成独立一页：详情页单独一整行的「缓存」进去，顶上选清晰度，下面按季折叠、逐集勾选，可跨季混着勾；季行「全选本季」只管这一季，已下载 / 队列中的集勾不动，底部「已选 N 集」不再虚高</item>
+        <item>21、缓存与下载一批：速度与进度改按真实字节统计（之前的数字偏快 / 偏慢）；下载列表支持多选删除并弹确认；缓存文件夹独立成页、新增可折叠缓存 + 本地收藏夹的实验开关；缓存文件夹里的多 P 视频能进分 P 往后看</item>
+        <item>22、播放器一批：退不出播放页、弹幕拖远之后越变越少、横屏模式失效、直播弹幕发不出去，都修了；「跳到指定时间」改成页内卡片、跳完不丢画面；「返回键直接退出」默认改回关；新增测试功能「编辑播放器按钮」</item>
+        <item>23、弹幕：窗口加载改用独立开关，同一批分段不再被重复追加；短视频弹幕单独一套档位（默认 6 行），「一跳一跳」也修了</item>
+        <item>24、评论与文本：长按整条评论、楼中楼都能弹操作面板；复制文本页在首帧、调起止下标时都会画出选中区间；列表多选换成「▸ / ›」引导符加主色、长按门槛 200ms 改 600ms 不再一滑误触，本地列表多选条新增「全选 / 全不选」</item>
+        <item>25、搜索与消息：搜索记录可一键清空、结果翻页重复与下拉刷新后顺序错乱都修了；「收到的赞」能翻页且不重复；私信输入框不再被表情 / 图片 / 发送按钮盖住，拦截提示可关，底部改成整行「写私信」按钮，评论 / 动态 / 私信三处输入框下方都加了「换行」卡；专栏正文改走 HTML 兜底，老 cv 号也能读，被风控与正文为空分开提示</item>
+        <item>26、界面与外观：新增「顶栏高度」设置（长按顶栏的手势范围跟着变）；分段条与页签换成玻璃光晕胶囊、可横向拖动切换、行高压到 40dp；设置里搜索目标后那一行短暂高亮；状态栏与导航栏可全隐藏（默认开，播放页底部那条黑边没了）；长按顶栏在不适用页面不再震动；短视频画面正中三角可直接点播放 / 暂停、放大后能两指搓动看边角、长按三倍速只有按钮变 3.0x 画面不变的问题修了</item>
+        <item>27、其余修复与补强：合集续看补齐（标题标「[上次看到]」，没有合集 id 也能记）；视频页「转发」入口恢复（先选转发到动态还是发给好友）；消息页卡片补玻璃质感、关注列表与动态页的暗边灰边去掉；收藏夹切换排序 / 换关键词时偶发闪退；小屏手表弹窗「取消 / 确定」点不中（反馈 #125，改成两行）；Android 8.0 设置屏幕方向失败崩页面、4.4 打开就崩的矢量图问题</item>
         <item>## 2026-11-16</item>
         <item>本次更新为稳定版，请大家放心更新。26.11.16.4 是同日的修正版：第 1–18 条是它新增的；第 19 条起按主题汇总 26.11.16（含 26.11.13 / 26.11.14 两次实验版）本来就带着的改动</item>
         <item>1、更新支持「静默下载」（默认关）：在设置 - 关于与帮助 里打开后，Wi-Fi 下启动检查到新版本会先在后台把安装包下完，下完才弹「新版本已下载」，点「立即安装」交给系统安装器装；移动数据下照旧打开更新页，不替你花流量</item>
@@ -507,17 +594,6 @@
         <item>14、APP 登录凭证刷新改成分档：确实过期才提示重新登录，临时失败保留登录态、不再误踢（PR #32）</item>
         <item>15、缓存里的多 P 视频能顺着分 P 自己播下去：选集卡片能看到全部 P，开着「自动连播」时一 P 播完自动接下一 P（反馈 #178）</item>
         <item>16、番剧缓存页里「播放页正停着的那一季」永远卡在「正在获取剧集…」，修了（反馈 #179）</item>
-        <item>17、反馈页顶栏补回返回箭头（反馈 #174）</item>
-        <item>18、打开「圆屏列表」时会同时打开「圆屏适配」（它是这个效果的前置条件）并提示一句；关掉圆屏列表不会替你把它关回去（反馈 #172）</item>
-        <item>19、「跳过广告片段」（SponsorBlock）新增并补齐：自动跳过观众标注的广告 / 推广片段，六档强度、十类可逐项勾选（精彩时刻不跳）；进度条上标出待跳位置，跳过后可点「不准」让这一条以后不跳，整片都是广告的视频挂胶囊标出来，有精彩时刻的在进度条打小三角、能一键跳过去。数据来自第三方 BilibiliSponsorBlock，默认关闭</item>
-        <item>20、番剧缓存改成独立一页：详情页单独一整行的「缓存」进去，顶上选清晰度，下面按季折叠、逐集勾选，可跨季混着勾；季行「全选本季」只管这一季，已下载 / 队列中的集勾不动，底部「已选 N 集」不再虚高</item>
-        <item>21、缓存与下载一批：速度与进度改按真实字节统计（之前的数字偏快 / 偏慢）；下载列表支持多选删除并弹确认；缓存文件夹独立成页、新增可折叠缓存 + 本地收藏夹的实验开关；缓存文件夹里的多 P 视频能进分 P 往后看</item>
-        <item>22、播放器一批：退不出播放页、弹幕拖远之后越变越少、横屏模式失效、直播弹幕发不出去，都修了；「跳到指定时间」改成页内卡片、跳完不丢画面；「返回键直接退出」默认改回关；新增测试功能「编辑播放器按钮」</item>
-        <item>23、弹幕：窗口加载改用独立开关，同一批分段不再被重复追加；短视频弹幕单独一套档位（默认 6 行），「一跳一跳」也修了</item>
-        <item>24、评论与文本：长按整条评论、楼中楼都能弹操作面板；复制文本页在首帧、调起止下标时都会画出选中区间；列表多选换成「▸ / ›」引导符加主色、长按门槛 200ms 改 600ms 不再一滑误触，本地列表多选条新增「全选 / 全不选」</item>
-        <item>25、搜索与消息：搜索记录可一键清空、结果翻页重复与下拉刷新后顺序错乱都修了；「收到的赞」能翻页且不重复；私信输入框不再被表情 / 图片 / 发送按钮盖住，拦截提示可关，底部改成整行「写私信」按钮，评论 / 动态 / 私信三处输入框下方都加了「换行」卡；专栏正文改走 HTML 兜底，老 cv 号也能读，被风控与正文为空分开提示</item>
-        <item>26、界面与外观：新增「顶栏高度」设置（长按顶栏的手势范围跟着变）；分段条与页签换成玻璃光晕胶囊、可横向拖动切换、行高压到 40dp；设置里搜索目标后那一行短暂高亮；状态栏与导航栏可全隐藏（默认开，播放页底部那条黑边没了）；长按顶栏在不适用页面不再震动；短视频画面正中三角可直接点播放 / 暂停、放大后能两指搓动看边角、长按三倍速只有按钮变 3.0x 画面不变的问题修了</item>
-        <item>27、其余修复与补强：合集续看补齐（标题标「[上次看到]」，没有合集 id 也能记）；视频页「转发」入口恢复（先选转发到动态还是发给好友）；消息页卡片补玻璃质感、关注列表与动态页的暗边灰边去掉；收藏夹切换排序 / 换关键词时偶发闪退；小屏手表弹窗「取消 / 确定」点不中（反馈 #125，改成两行）；Android 8.0 设置屏幕方向失败崩页面、4.4 打开就崩的矢量图问题</item>
         <item>## 2026-11-09</item>
         <item>本次更新为稳定版，请大家放心更新</item>
         <item>1、新增「番剧分区」</item>
@@ -933,6 +1009,11 @@
     <string name="feedback_image_uploading">正在上传截图 %1$d/%2$d…</string>
     <string name="feedback_image_unreadable">这张截图读不出来，换一张试试</string>
     <string name="feedback_image_fail">截图上传失败：%1$s</string>
+    <string name="feedback_image_degrade_title">截图没能上传</string>
+    <string name="feedback_image_degrade_body">%1$s\n\n要不要改成只发送文字？这一版的截图就先不带了。</string>
+    <string name="feedback_image_degrade_confirm">只发文字</string>
+    <string name="feedback_image_degrade_cancel">稍后再试</string>
+    <string name="feedback_ok_no_image">已收到（没带截图），反馈编号：%1$d\n感谢你的反馈！</string>
     <!-- 详情页「追加说明」里的附图入口：只显示 n/3，点它挑图，点缩略图移除 -->
     <string name="feedback_note_image_add">附图（%1$d/%2$d）</string>
 
@@ -1162,6 +1243,7 @@
     <string name="msg_cache_migrated_leftover">已迁移 %1$d 条，但原目录有 %2$d 条没删掉，请到那个版本里删</string>
     <string name="text_danmaku_download_failed">弹幕下载失败！</string>
     <string name="text_load_failed">加载失败</string>
+    <string name="text_load_failed_retry">加载失败\n点我重试</string>
     <!-- ===== 敏感操作前的 Cookie 检查提示（12.4 文案迁移：五批） ===== -->
     <string name="text_cannot_send">无法发送</string>
     <string name="text_cannot_upload">无法上传</string>
@@ -1236,6 +1318,7 @@
 删除后需重新登录才能恢复。</string>
     <string name="accountswitch_delete_confirm">删除</string>
     <string name="msg_accountswitchactivity_005">删除失败，请稍后重试</string>
+    <string name="msg_accountswitchactivity_006">没连上 B 站，这次没测出结果</string>
     <string name="msg_login_status_passwordloginfragment_001">此设备无法显示人机验证，请改用扫码登录</string>
     <string name="msg_login_status_passwordloginfragment_002">验证已取消</string>
     <string name="msg_login_status_passwordloginfragment_003">请输入账号和密码</string>
@@ -1672,6 +1755,19 @@
     <string name="text_account_add_new">添加新账号</string>
     <string name="text_account_export_all">导出全部账号数据（一份 JSON，含所有已登录账号）</string>
     <string name="text_account_import">导入账号数据（支持一次性导入多个账号）</string>
+    <!-- 账号卡上的登录态行：结论 + 距上次检测多久 -->
+    <string name="text_account_state_none">未检测过</string>
+    <string name="text_account_state_ok">正常</string>
+    <string name="text_account_state_expired">已失效</string>
+    <string name="text_account_state_risk">风控中</string>
+    <string name="text_account_state_unknown">未知</string>
+    <string name="text_account_state_line">%1$s · %2$s</string>
+    <string name="text_account_check">检测</string>
+    <string name="text_account_check_running">检测中…</string>
+    <string name="text_account_checked_just_now">刚刚</string>
+    <string name="text_account_checked_minutes">%1$d 分钟前</string>
+    <string name="text_account_checked_hours">%1$d 小时前</string>
+    <string name="text_account_checked_days">%1$d 天前</string>
     <!-- 关于页「本次更新」折叠：条目超过 15 条时默认只显示前 15 条 -->
     <string name="about_updatelog_expand">展开全部（共 %1$d 条）</string>
     <string name="about_updatelog_collapse">收起本次更新</string>
@@ -1976,6 +2072,7 @@
     <string name="uitext_shortvideoplayeractivity_002">加载视频失败</string>
     <string name="uitext_shortvideoplayeractivity_003">播放错误</string>
     <string name="uitext_shortvideoplayeractivity_004">加载短视频...</string>
+    <string name="uitext_shortvideoplayeractivity_005">播放失败，登录后重试</string>
     <string name="text_shortvideoplayer_no_more">没有更多短视频了</string>
     <string name="text_shortvideoplayer_detail_not_ready">短视频还没加载好，先滑回去看看</string>
     <string name="text_shortvideoplayer_speed_boost">3.0x 倍速播放中</string>
@@ -2013,6 +2110,12 @@
     <string name="uitext_dialogactivity_001">知道了</string>
     <string name="uitext_getintentactivity_001">链接无效：缺少视频参数</string>
     <string name="uitext_getintentactivity_002">暂时无法识别这个链接</string>
+    <string name="uitext_getintentactivity_003">不支持打开该链接</string>
+    <string name="uitext_getintentactivity_004">不支持打开：%1$s</string>
+    <string name="uitext_getintentactivity_005">链接无效：缺少必要参数</string>
+    <!-- 外链路由（util/DeepLinkRoute + util/DeepLinkDispatcher） -->
+    <string name="uitext_deeplinkdispatcher_001">番剧信息获取失败</string>
+    <string name="uitext_deeplinkdispatcher_002">暂不支持按链接打开短视频</string>
     <string name="uitext_imagevieweractivity_001">超出内存，加载失败</string>
     <string name="uitext_imagevieweractivity_002">再次点击下载</string>
     <string name="uitext_imagevieweractivity_003">未收到图片数据</string>
@@ -2153,6 +2256,7 @@
     <string name="uitext_writereplyactivity_021">哔</string>
     <string name="uitext_searchactivity_007">撅</string>
     <string name="uitext_searchactivity_008">纳西妲</string>
+    <string name="uitext_searchactivity_013">这里没有可打开的链接或 ID</string>
     <string name="uitext_favoritevideolistactivity_011">收藏夹</string>
     <string name="uitext_favoritevideolistactivity_012">debug-收藏夹排序</string>
     <string name="uitext_favoritevideolistactivity_013">退出多选</string>
@@ -2246,6 +2350,19 @@
     <string name="btn_cache_sort">排序</string>
     <string name="btn_cache_sort_done">完成</string>
     <string name="text_cache_sort_hint">长按条目拖动排序</string>
+    <!-- 缓存页字段排序（26.12.03，反馈 #385）：底部拆成「排序」（弹菜单）与「拖动」（进长按拖动）两个按钮；
+         菜单一项一档，方向写进文案里，点同一项切方向。 -->
+    <string name="btn_cache_drag">拖动</string>
+    <string name="text_cache_sort_menu_title">排序方式</string>
+    <string name="text_cache_sort_manual">手动顺序</string>
+    <string name="text_cache_sort_name_asc">名字 A→Z</string>
+    <string name="text_cache_sort_name_desc">名字 Z→A</string>
+    <string name="text_cache_sort_time_desc">下载时间 新→旧</string>
+    <string name="text_cache_sort_time_asc">下载时间 旧→新</string>
+    <string name="text_cache_sort_size_desc">大小 大→小</string>
+    <string name="text_cache_sort_size_asc">大小 小→大</string>
+    <string name="text_cache_sort_duration_desc">时长 长→短</string>
+    <string name="text_cache_sort_duration_asc">时长 短→长</string>
     <string name="msg_cache_sort_show_all">已显示全部缓存</string>
     <string name="btn_cache_search">搜索</string>
     <string name="btn_cache_search_clear">清除</string>
@@ -2277,6 +2394,9 @@
     <string name="uitext_opuscontentadapter_010">字</string>
     <string name="uitext_opuscontentadapter_011">阅读</string>
     <string name="uitext_opuscontentadapter_012">不能给自己投币哦！</string>
+    <string name="uitext_opuscontentadapter_013">卡片</string>
+    <string name="uitext_opuscontentadapter_014">卡片 · %1$s</string>
+    <string name="uitext_opuscontentadapter_015">无法打开链接</string>
     <string name="uitext_dynamicadapter_002">选择类型</string>
     <string name="uitext_dynamicholder_016">取消置顶</string>
     <string name="uitext_dynamicholder_017">置顶动态</string>
@@ -2734,6 +2854,7 @@
     <string name="text_fragmentvideoinfo_02">简介简介简介简介简介简介简介</string>
     <string name="text_fragmentvideoinfo_03">合集 · 纳西妲</string>
     <string name="text_fragmentvideoinfo_04">本软件疑似为AI创作，请注意甄别</string>
+    <string name="text_fragmentvideoinfo_05">发现《示例歌曲》</string>
     <string name="text_itemdialogterminal_01">条目</string>
     <string name="text_itemvoteoption_01">选项文字</string>
     <string name="text_panelvideosettings_01">查看详情</string>
@@ -2983,6 +3104,9 @@
     <string name="uitext_videoinfofragment_033">去设置</string>
     <string name="uitext_videoinfofragment_034">继续下载</string>
     <string name="uitext_videoinfofragment_035">打不开系统设置，请手动在系统设置中允许通知</string>
+    <string name="uitext_videoinfofragment_036">发现《%1$s》</string>
+    <string name="uitext_videoinfofragment_037">当前版本暂不支持查看音乐详情</string>
+    <string name="a11y_music_entry">背景音乐：%1$s</string>
     <string name="text_activitysenddynamic_06">仅自己可见</string>
     <string name="text_activitysenddynamic_07">关闭评论</string>
     <string name="text_activityplayer_09">无极调音</string>
@@ -3025,6 +3149,10 @@
     <string name="msg_private_msg_recalled">已撤回</string>
     <!-- 服务端没给具体原因时的兜底；超过 2 分钟等情况服务端会回自己的提示 -->
     <string name="msg_private_msg_recall_failed">撤回失败，只能撤回 2 分钟内发出的消息</string>
+
+    <!-- ==================== 私信：会话列表未读角标（反馈 #397） ==================== -->
+    <!-- 会话条目右端那一列的角标文字；底色（主题主色）与圆角由 PrivateMsgSessionsAdapter 画，不在布局里写 -->
+    <string name="text_private_session_unread_badge">未读</string>
 
     <!-- ==================== 内置选图页（ImagePickerActivity） ==================== -->
     <string name="pagename_image_picker">选择图片</string>
@@ -3154,6 +3282,9 @@
     <string name="setting_player_btn_download">下载</string>
     <string name="setting_player_btn_prev_video">上一个</string>
     <string name="setting_player_btn_next_video">下一个</string>
+    <!-- 26.11.29 新增：放大按钮（反馈 #293）。默认连收纳格都不进，要在「播放器按钮布局」里自己摆出去。 -->
+    <string name="setting_player_btn_zoom">放大</string>
+    <string name="msg_player_zoom_disabled">设置里已关闭手势缩放，这个按钮用不了</string>
     <!-- 播放页「组」槽位那个按钮的无障碍说明：点一下把组里的按钮横向展开 -->
     <string name="desc_player_group_expand">展开这组按钮</string>
     <!-- 没有可调设置的按钮，卡片里显示这一行说明 -->
@@ -3256,6 +3387,14 @@
     <string name="desc_setting_player_default_autonext">多分P视频播完当前分P后自动播下一个</string>
     <string name="setting_player_default_speed">倍速</string>
     <string name="desc_setting_player_default_speed">开播时的播放速度；「沿用上次」= 上次用过的倍速</string>
+    <string name="setting_player_speed_option_custom">自定义…</string>
+    <string name="setting_player_custom_speed">自定义默认倍速</string>
+    <string name="desc_setting_player_custom_speed">上面选「自定义…」时用这个值，0.25 ~ 4.0</string>
+    <string name="player_speed_custom_title">自定义倍速</string>
+    <string name="player_speed_custom_hint">输入 0.25 ~ 4.0 之间的数值</string>
+    <string name="player_speed_custom_confirm">应用</string>
+    <string name="player_speed_custom_invalid">请输入数字，比如 1.37</string>
+    <string name="player_speed_custom_clamped">超出范围，已按 %1$s 生效</string>
     <string name="setting_player_default_subtitle">字幕</string>
     <string name="desc_setting_player_default_subtitle">关闭 = 开播不加载字幕也不弹框（仍可点播放器里的字幕按钮手动开）；中文 = 开播自动选中文字幕（优先人工，其次 AI）；自行选择 = 是否弹出选择框由下方「自动弹出字幕选择」决定</string>
     <string name="setting_player_option_subtitle_off">关闭</string>
@@ -3339,6 +3478,19 @@
     <string name="desc_setting_index_ambient_glow">页面边缘的主题色光晕背景</string>
     <string name="setting_index_glass_components">玻璃质感</string>
     <string name="desc_setting_index_glass_components">卡片与按钮半透明，让光晕透进来</string>
+    <string name="setting_index_ui_style">界面风格</string>
+    <string name="desc_setting_index_ui_style">Material 3 与经典两套外观，经典即 PR #48 之前的观感</string>
+    <string name="setting_index_ui_style_keywords">外观风格 旧版界面 老界面 皮肤 material3</string>
+    <!-- 「界面风格」列表里两个档位的显示名（UiStyle.DISPLAY_NAMES 经 UiText.of 取到这里）。 -->
+    <string name="ui_style_m3">Material 3</string>
+    <string name="ui_style_classic">经典</string>
+    <string name="setting_index_menu_style">菜单样式</string>
+    <string name="desc_setting_index_menu_style">菜单页每一行的样子：跟随时经典为纯文字行、Material 3 为图标行</string>
+    <string name="setting_index_menu_style_keywords">菜单 菜单页 图标 纯文字 行样式 导航样式</string>
+    <!-- 「菜单样式」列表里三个档位的显示名（MenuStyle.DISPLAY_NAMES 经 UiText.of 取到这里）。 -->
+    <string name="menu_style_follow">跟随界面风格</string>
+    <string name="menu_style_icon">图标行</string>
+    <string name="menu_style_text">纯文字</string>
     <string name="setting_index_glass_preset">玻璃质感预设</string>
     <string name="desc_setting_index_glass_preset">玻璃是主次分明、全部背景色还是全部主题色</string>
     <string name="setting_index_background_image">背景图</string>
@@ -3382,6 +3534,8 @@
     <!-- 推荐页顶部「回到上一批」卡片（控制台反馈 #311） -->
     <string name="recommend_restore_title">回到上一批</string>
     <string name="recommend_restore_desc">换回刷新前的 %1$d 个视频</string>
+    <string name="setting_recommend_restore_hide">隐藏「回到上一批」</string>
+    <string name="desc_recommend_restore_hide">关掉推荐页顶部的「回到上一批」卡片：下拉刷新后不再在列表最上面插那一行，省的占位。默认关闭（照旧显示）。</string>
     <string name="msg_video_card_menu_reduce_failed">操作失败，错误码：%1$s</string>
     <!-- 屏蔽作者（26.11.21，对齐 bilibili-margin 的「不看该作者」）：
          本地名单走 util/recommend/BlockedAuthorStore.kt，同时best-effort 调 B 站「不想看此 UP 主」（reason 4）。
@@ -3394,9 +3548,15 @@
     <!-- 番剧分区页（推荐 / 追番 / 索引 + 动态筛选）。筛选走 TerminalDialog 的分组单选，
          不再把 9 组条件铺成 chip 行（手表一屏放不下，也会挤掉列表空间）。 -->
     <string name="pagename_bangumi">番剧</string>
+    <string name="pagename_movie">电影</string>
     <string name="text_bangumi_tab_recommend">推荐</string>
     <string name="text_bangumi_tab_following">追番</string>
     <string name="text_bangumi_tab_index">索引</string>
+    <string name="text_bangumi_tab_search">搜索</string>
+    <string name="text_bangumi_search_go">搜索</string>
+    <string name="text_bangumi_search_hint_bangumi">搜索番剧</string>
+    <string name="text_bangumi_search_hint_movie">搜索电影</string>
+    <string name="text_bangumi_search_empty_hint">输入关键词后点「搜索」（反馈 #350）</string>
     <string name="text_bangumi_filter">筛选</string>
     <string name="text_bangumi_filter_title">筛选</string>
     <string name="text_bangumi_filter_order">排序</string>
@@ -3451,6 +3611,12 @@
     <!-- 视频 AI 摘要（反馈 #127）：三种「不是成功」的结果必须分开说。
          「这个视频没有摘要」是稿件本身如此，重试没用；「被拒绝」要带 code，用户报障时能对上日志；
          风控（-352/-412）与未登录（-101）复用既有的两句提示，不走下面第 2、3 条。 -->
+    <!-- AI 总结卡片（26.12.03）：详情页「视频摘要」按钮点开后，卡片贴在简介下方，
+         卡片头文案由它决定；失败时统一用下面这条（原来硬编码在代码里）。 -->
+    <string name="msg_video_conclusion_title">AI 总结</string>
+    <!-- AI 总结里每一条的写法：%1$s 是时间戳（mm:ss 或 h:mm:ss），%2$s 是这一条的文字 -->
+    <string name="msg_video_conclusion_entry">%1$s · %2$s</string>
+    <string name="msg_video_conclusion_failed">获取视频摘要失败</string>
     <string name="msg_video_conclusion_empty">这个视频还没有 AI 摘要</string>
     <string name="msg_video_conclusion_rejected">获取视频摘要被拒绝（错误码 %1$s）</string>
     <string name="msg_video_conclusion_rejected_reason">获取视频摘要被拒绝：%1$s（错误码 %2$s）</string>
@@ -3613,6 +3779,62 @@
     <string name="live_rank_guard_lv1">总督</string>
     <string name="live_rank_guard_lv2">提督</string>
     <string name="live_rank_guard_lv3">舰长</string>
+    <!-- 登录活动记录（26.11.29，P3）：本地审计日志页与设置页入口。只记动作与账号，不记凭据 -->
+    <string name="pagename_account_audit">登录活动记录</string>
+    <string name="settingtext_settinggroupactivity_095">登录活动记录</string>
+    <string name="settingtext_settinggroupactivity_096">登录、续期、切换或退出账号时记一条，不记 Cookie 值</string>
+    <string name="settingtext_settinggroupactivity_097">清空登录记录</string>
+    <string name="settingtext_settinggroupactivity_098">删掉本地全部登录活动记录</string>
+    <string name="account_audit_clear_title">清空登录记录</string>
+    <string name="account_audit_clear_message">会删掉本地全部登录、续期、切换、退出与导入记录，账号本身不受影响。</string>
+    <string name="account_audit_clear_confirm">清空</string>
+    <string name="account_audit_cleared">登录记录已清空</string>
+    <string name="account_audit_empty">还没有登录活动记录</string>
+    <string name="account_audit_action_login">登录</string>
+    <string name="account_audit_action_renew">续期</string>
+    <string name="account_audit_action_switch">切换账号</string>
+    <string name="account_audit_action_logout">退出登录</string>
+    <string name="account_audit_action_import">导入账号</string>
+    <string name="account_audit_reason_expired">登录态失效</string>
+    <string name="account_audit_import_detail">新增 %1$d 条，更新 %2$d 条</string>
+    <string name="account_audit_target_named">%1$s（UID %2$d）</string>
+    <string name="account_audit_target_uid">UID %1$d</string>
+    <string name="account_audit_target_unknown">未登录账号</string>
+    <string name="account_audit_time">%1$s</string>
+    <string name="text_cellaccountaudit_01">动作</string>
+    <string name="text_cellaccountaudit_02">账号</string>
+    <string name="text_cellaccountaudit_03">时间</string>
+    <!-- 文件管理器（activity/file/FileBrowserActivity）：浏览 + 选择双模式 -->
+    <string name="file_browser_title">文件管理</string>
+    <string name="file_browser_pick_font_title">选择字体文件</string>
+    <string name="file_browser_pick_media_title">选择媒体文件</string>
+    <string name="file_browser_entry_title">文件管理</string>
+    <string name="file_browser_entry_desc">浏览内部存储、应用目录与外置存储，安装字体或播放本地媒体</string>
+    <string name="file_browser_loading">正在读取…</string>
+    <string name="file_browser_empty">这里没有可显示的文件</string>
+    <string name="file_browser_root_internal">内部存储</string>
+    <string name="file_browser_root_app_external">应用外部目录</string>
+    <string name="file_browser_root_app_internal">应用私有目录</string>
+    <string name="file_browser_root_removable">存储卡 %1$s</string>
+    <string name="file_browser_kind_folder">文件夹</string>
+    <string name="file_browser_permission_title">打开「所有文件访问」</string>
+    <string name="file_browser_permission_desc">Android 11 起需要该权限才能浏览整个存储；没有它只能看应用目录</string>
+    <string name="file_browser_unreadable">无法读取此目录</string>
+    <string name="file_browser_unreadable_desc">可能没有访问权限，或该目录已被移除</string>
+    <string name="file_browser_install_font_title">安装字体</string>
+    <string name="file_browser_install_font_message">把「%1$s」安装为应用字体？会替换当前字体。</string>
+    <string name="file_browser_install_font_confirm">安装</string>
+    <string name="file_browser_install_font_done">字体已应用</string>
+    <string name="file_browser_play_failed">无法播放该文件</string>
+    <string name="file_browser_info_title">文件信息</string>
+    <string name="file_browser_info_message">路径：%1$s\n大小：%2$s</string>
+    <string name="file_browser_menu_pick">选择这个文件</string>
+    <string name="file_browser_menu_install_font">安装为应用字体</string>
+    <string name="file_browser_menu_info">文件信息</string>
+    <string name="file_browser_menu_hide_hidden">隐藏点开头的文件</string>
+    <string name="file_browser_menu_show_hidden">显示点开头的文件</string>
+    <string name="file_browser_menu_roots">回到存储位置</string>
+    <string name="file_browser_menu_refresh">刷新</string>
     <string name="setting_app_volume">应用独立音量</string>
     <string name="desc_app_volume">仅调节本应用内置播放器，长短视频、缓存和后台播放共用并记忆。低音量区精细调节，0 为静音。系统媒体音量为 0 时仍然无声，外部播放器不受此项控制。</string>
     <string name="text_app_volume_percent">应用音量：%1$d%%</string>

@@ -390,6 +390,16 @@ public class OpusApi {
         for (int i = 0; i < jsonArray.length(); i++) {
             JSONObject paragraphJson = jsonArray.getJSONObject(i);
             try {
+                // 列表拆成「一项一段」：整张列表挤在一个 TextView 里时既没有行距也没有缩进，
+                // 换行后第二行回到屏幕最左边（拆分逻辑见 OpusParagraph#expandListParagraphs）。
+                // 拆不出来（结构不认识）就回退到老的单段渲染。
+                if (paragraphJson.optInt("para_type") == OpusParagraph.TYPE_LIST) {
+                    java.util.List<OpusParagraph> items = OpusParagraph.expandListParagraphs(paragraphJson);
+                    if (!items.isEmpty()) {
+                        parsed.addAll(items);
+                        continue;
+                    }
+                }
                 OpusParagraph paragraph = new OpusParagraph(paragraphJson);
                 // 认不出的段落现在降级成空内容（旧版这里是 "[无法识别段落：N]"），
                 // 空段落直接丢掉，别在正文中间留下空行
@@ -429,6 +439,44 @@ public class OpusApi {
             payload.put("dyn_id_str", String.valueOf(dynId));
             payload.put("up", up ? 1 : 2);
             payload.put("csrf", csrf);
+        } catch (JSONException ignored) {
+            return -1;
+        }
+        Response resp = NetWorkUtil.postJson(url, payload.toString(), NetWorkUtil.webHeaders);
+        if (resp == null) return -1;
+        ResponseBody respBody = resp.body();
+        if (respBody == null) return -1;
+        try {
+            JSONObject respJson = new JSONObject(respBody.string());
+            return respJson.getInt("code");
+        } catch (JSONException ignored) {
+            return -1;
+        }
+    }
+
+    /**
+     * 图文/动态收藏
+     *
+     * <p>动态的 id 不是 cvid，走不了专栏那套 x/article/favorites/add——那样调必定返回失败
+     * （反馈 #348「无法收藏动态，点击收藏显示收藏失败」）。动态要走社区通用动作接口，
+     * 在 body 里说明对象与类型（biz=2 表示图文/动态），action 3=收藏、4=取消收藏。
+     *
+     * @param opusId 动态id（图文详情页里的 article.id 即此值）
+     * @param add    true=收藏，false=取消收藏
+     * @return resultCode，解析失败返回 -1
+     */
+    public static int favoriteOpus(long opusId, boolean add) throws IOException {
+        String csrf = NetWorkUtil.currentCsrf();
+        String url = "https://api.bilibili.com/x/community/cosmo/interface/simple_action?csrf=" + csrf;
+        JSONObject payload = new JSONObject();
+        try {
+            JSONObject type = new JSONObject();
+            type.put("biz", 2);
+            JSONObject entity = new JSONObject();
+            entity.put("object_id_str", String.valueOf(opusId));
+            entity.put("type", type);
+            payload.put("entity", entity);
+            payload.put("action", add ? 3 : 4);
         } catch (JSONException ignored) {
             return -1;
         }

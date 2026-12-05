@@ -23,11 +23,35 @@ object PlayerZoomPolicy {
     /** 缩放上限。与 ViewScaleGestureListener 里原先写死的 5f 是同一个数，收在这里只留一处。 */
     const val MAX_SCALE = 5f
 
+    /**
+     * 放大按钮一次放大到的比例（26.11.29 新增，反馈 #293）。
+     *
+     * 取 2 倍而不是上限 5 倍：手表屏只有 300dp 见方，再大就只剩一小块画面，用户还得连着点几次
+     * 才回到原位；2 倍够看清字幕和小字，也方便「再点一下复原」。
+     */
+    const val BUTTON_SCALE = 2f
+
+    /**
+     * 放大按钮点一下之后该用的比例：已经放大就回到 [MIN_SCALE]（复原），否则放大到 [BUTTON_SCALE]。
+     *
+     * 判据只能用「画面现在是否真的被放大」——手势捏合可能已经把它放到 3.4 倍，
+     * 那时点按钮的语义仍然是「复原」。
+     */
+    fun toggleTarget(zoomed: Boolean): Float = if (zoomed) MIN_SCALE else BUTTON_SCALE
+
     fun isZoomed(scaleX: Float, scaleY: Float): Boolean =
         abs(scaleX - 1f) > SCALE_EPSILON || abs(scaleY - 1f) > SCALE_EPSILON
 
-    /** 把缩放比例夹进 [MIN_SCALE]..[MAX_SCALE]。 */
-    fun clampScale(scale: Float): Float = max(MIN_SCALE, min(MAX_SCALE, scale))
+    /**
+     * 把缩放比例夹进 [MIN_SCALE]..[MAX_SCALE]。
+     *
+     * 26.11.30 崩溃 #437/#438（`Cannot set 'scaleX' to Float.NaN`，PA03 / 26.11.23）：双指距离被算成 0
+     * 时 `ScaleGestureDetector` 的 scaleFactor 是 NaN（0/0），而 `min`/`max` 对 NaN 一律原样返回
+     * （NaN 参与比较永远 false），NaN 就这么穿过夹取落到 `view.scaleX`，View 的 setter 直接抛
+     * `IllegalArgumentException`。「NaN 倍」不是一个合法状态，回落 [MIN_SCALE] 是唯一说得通的兜底。
+     */
+    fun clampScale(scale: Float): Float =
+        if (scale.isNaN()) MIN_SCALE else max(MIN_SCALE, min(MAX_SCALE, scale))
 
     /**
      * 画面放大后中心点相对原始位置的可移动半径（像素）。

@@ -63,7 +63,7 @@
 | --- | --- | --- | --- | --- |
 | `x/player/wbi/playurl` | 取流（**现行唯一 Web 取流**） | 可选 | 是 | 否 |
 | `x/player/wbi/v2` | 字幕 / 章节看点 / 播放器元数据 | 字幕需登录 | 是 | 否 |
-| `x/web-interface/view/conclusion/get` | AI 总结 / AI 字幕（`part_subtitle[].timestamp/content` 带时间戳） | — | — | 否 |
+| `x/web-interface/view/conclusion/get` | AI 总结：摘要 `summary` + 章节 `outline[].part_outline[]`（秒级时间戳）、AI 字幕 `part_subtitle[]`（见 §20） | **是** | **是** | 否 |
 | `bvc.bilivideo.com/pbp/data` | 高能进度条（`step_sec` + `events.default[]`） | 否 | 否 | 否 |
 | `x/v2/history/report` | 观看进度上报 | 是 | 否 | 否 |
 | `x/web-interface/archive/like`、`coin/add`、`like/triple` | 点赞 / 投币 / 一键三连 | 是（**且需 buvid3**） | 否 | **是** |
@@ -313,6 +313,16 @@
 5. **到底判据**：`has_next` 之外再看 `page * pagesize < total`——深翻过 `total/pagesize` 时 `has_next` 可能仍是 1。请求失败（`-412` 风控、HTML 错误页）必须抛异常，**不能**返回空页：空页会被上层当成「到底了」，页码永久停在半截。
 6. **`media_id` 缺省时退回 `season_id`**：列表项两者通常相等，但个别条目只给其一；拿 `0` 去开详情页会得到空页。
 
+### 14.1 电影走同一套接口（`season_type=2`，26.11.29 实测）
+
+电影分区页（`activity/video/MovieActivity`）复用番剧页与同一组接口，只换 `season_type`。本机直连、未登录、`code=0`：
+
+1. **开关是 `season_type`，不是 `type`**：`type=1` 对电影照旧，`season_type=2` 才切到电影库。响应条目自带的 `season_type` 也是 `2`。
+2. **筛选条件只有 4 组**：`condition?season_type=2&type=0` 下发的 `filter[]` 是「地区 / 风格 / 上映时间 / 状态」，没有番剧那 9 组（付费 / 配音 / 版权 / 年份 / 季度等）。所以索引的默认筛选键要按 `season_type` 分叉，不能直接沿用番剧那份，否则接口会收到它不认识的空组。
+3. **排序也是 4 档**：`order[]` 给的是综合 `8` / 最多播放 `2` / 最近更新 `0` / 最高评分 `4`，**没有番剧的「最多追番」`3`**——电影按追番人数排没有意义，推荐页要改用 `8`，否则等于把番剧那份推荐排序套过来。
+4. **`score` 普遍是空串，`order` 也常常是空串**：番剧那条结论（没开分是 `"0.0"`）在电影上不成立。拿到的条目里 `score` 直接是 `""`，卡片副信息只能退回 `index_show`（例如「2026年12月18日上映」）；两者都空时副信息就是空的，属于接口没给数据，不是漏取。
+5. **`index_show` 的语义不同**：番剧是更新进度（「全24话」「更新至第13话」），电影是上映时间或「已完结」这类状态文案，直接透传即可。
+
 ## 15. 空间投稿 `space/wbi/arc/search`：关键词编码口径与排序档位（26.11.07）
 
 用户主页「TA 的投稿」的空间内搜索与排序用这条接口（`api/UserInfoApi.getUserVideos`）：
@@ -386,3 +396,30 @@
 - **实测样本（26.11.29，未登录）**：total=26 一页取完、26 条 `duration` 全 >0、和 27275 秒；total=46 跨两页 [30, 16]、和 15541 秒（第二页 16 条正确，`page_num` 生效）；total=607 超过 300 上限，按实现直接放弃（不去翻 21 页）。
 - **求和的取舍**：任一分集 `duration <= 0` 就整体放弃——合集里视频被删 / 被隐藏时列表会给 0，累加出来比真实值短，显示一个错的总时长比不显示更糟。上限 300 个视频同理：为一张卡片打二十几页接口既慢又容易触发风控。
 - **找 season_id 别走 `x/web-interface/view`**：该接口在未登录 / 无指纹环境下可能直接回 412 的 HTML 页；用 `x/polymer/web-space/home/seasons_series?mid=<mid>&page_num=1&page_size=20` 拿某 UP 主的合集列表更稳，合集 id 在 `data.items_lists.seasons_list[].meta.season_id`（注意返回的是 `items_lists`，不是 `items`；`series_list` 是「系列」，`meta.season_id` 为 null，不适用）。
+
+## 20. AI 视频总结 `view/conclusion/get`：要登录 + WBI 签名，-403 是网关级拒绝（26.12.03 实测）
+
+用途：视频详情页「视频摘要」卡片（`api/VideoInfoApi.getVideoConclusion` → `parseConclusion`）。字段口径与仓库内公开快照 `bilibili-API/docs/video/summary.md` 一致，下面是实测核对过的部分。
+
+- **接口**：`GET https://api.bilibili.com/x/web-interface/view/conclusion/get`，参数 `bvid` / `aid` 二选一（**有 bvid 就不必再带 aid**）、`cid` 必带、`up_mid` 可选；按 key 排序后做 WBI 签名（`wts` + `w_rid`）。请求头带上登录 Cookie、`Referer: https://www.bilibili.com/`、`Origin: https://www.bilibili.com`。
+- **判定顺序**：先看顶层 `code`（`0` 成功 / `-101` 未登录 / `-400` 参数错 / `-403` 访问权限不足 / `-352`、`-412` 风控），再看 `data.code`（`0` 已生成 / `1` 无摘要或还在生成 / `-1` 该视频不支持），最后看 `model_result.result_type`（`0` 无摘要 / `1` 只有摘要 / `2` 摘要 + 提纲）与 `summary` 是否为空。
+- **字段口径**：`data.model_result.summary` 是一段纯文本（实测约百字，无段落结构）；`data.model_result.outline[]` 每项 `{title, part_outline, timestamp}`，`part_outline[]` 每项 `{timestamp, content}`。**两处 `timestamp` 都是「秒」，且实测可能是数字也可能是字符串**，表示该章节 / 该要点在视频里的起点；`outline` 无提纲时是空数组（不是 `null`）。
+- **-403 的性质（已实测排除的假设）**：同一账号 `nav` 返回 `isLogin=true`、`vipStatus=1`，说明登录态与会员都不是瓶颈；在页面内用同样的 Cookie 发跨域请求，以及把 `aid` 与 `bvid` 一起带、不签名、换 Referer、补 `buvid4`、加 `web_location`、换移动端 UA 等 8 种组合**一律 `http=200` + `code=-403` + `data` 为空**；而在本机用同一份 Cookie 走 WBI 签名的独立请求可以拿到 `code=0` 与完整 `model_result`。结论：**-403 是网关 / 风控级拒绝，既不是「只有大会员能用」也不是参数拼错**——客户端按普通拒绝提示即可，不要向用户断言需要会员。
+- **对实现的约束**：`data.code=1`（还没生成好）重试一般无效，按「这个视频还没有 AI 摘要」提示就行，不要反复打接口；本仓库把四类结果拆成 `ConclusionKind { OK, NO_SUMMARY, REJECTED, FAILED }`（26.11.15 修 #127 时定下的口径），26.12.03 又在 OK 上补了 `sections`（章节 + 要点，时间戳转成毫秒交给播放器起播）。
+
+## 21. 消息三流的「动态」条目：`subject_id` / `item_id` 不是 opus id，`uri` / `native_uri` 才是（26.12.03 实测，反馈 #390）
+
+**背景**：消息 →「回复我的」与「点赞」里，来自动态的条目点「详情」落到「[动态不存在]」+ 1970 年。根因是跳转一直拿 `subject_id` 当动态 id，见 `docs/architecture-map.md` §7.94。带登录 Cookie 实测三流的字段形态：
+
+- `GET https://api.bilibili.com/x/msgfeed/reply`（列表在 `data.total.items[]`、游标在 `data.cursor`）同一页里三种与动态相关的形态都出现了：
+  - `type=dynamic`、`business_id=17`：`subject_id` 与 `uri` 里的 opus id **同值**（`uri=https://www.bilibili.com/opus/{id}`、`native_uri=bilibili://opus/detail/{id}?comment_root_id=…&comment_on=1`）。这种本来就能打开。
+  - `type=reply`、`business_id=11`：`subject_id` 是**评论主体 oid**（9~10 位），`uri` 指向 `https://www.bilibili.com/opus/{opus id}`，`native_uri` 是 `bilibili://comment/detail/11/{oid}/{rpid}/?…&enterUri=bilibili://opus/detail/{opus id}`。拿 oid 当 opus id 查详情，服务端 `code=0` 但 `data.item` 不存在、`fallback.id="0"`。
+  - `type=video`、`business_id=1`：`subject_id` 是**视频 aid**，`uri=https://www.bilibili.com/video/{BV}`。
+- `GET https://api.bilibili.com/x/msgfeed/at`：同类条目出现三种 `uri`——`https://t.bilibili.com/{id}`（与 `subject_id` 同值的旧版动态 id）、`https://www.bilibili.com/read/cv{id}`（专栏）、`native_uri=bilibili://following/detail/{id}`（转发动态）。
+- `GET https://api.bilibili.com/x/msgfeed/like`：条目结构是 `item.item_id / type / uri / native_uri`；实测那一页 12 条全是 `video` 与 `danmu`（`danmu` 的 uri 形如 `https://www.bilibili.com/video/{BV}?dm_progress=726`），**没有动态样本**，动态形态按链接解析兜底，字段位置未直接验。
+
+**结论（字段口径）**：`subject_id` / `item_id` 是「被回复 / 被点赞对象的 oid」，`business_id` 只说明这个 oid 属于哪类主体（1 视频 / 11 动态评论 / 12 专栏 / 17 动态），**都不等于客户端详情页要的 opus id**。可靠的跳转目标只有链接：先 `uri`（`bilibili.com/opus/{id}`、`t.bilibili.com/{id}`、`video/{BV}`、`read/cv{id}`），再 `native_uri`（动态评论要把 `enterUri` 里的 `bilibili://opus/detail/{id}` 取出来——路径里的数字是 oid，不是 opus id）。
+
+**实现落点**：`util/MessageJumpTarget.kt`（纯函数、可 JVM 单测）+ `MessageApi` 三处把 `uri` / `native_uri` 存进 `MessageCard.jumpUri` / `jumpNativeUri` + `NoticeHolder` 的「链接优先」分支。这一节同时补上 §16 里「`msgfeed/like` 字段位置待实测」的缺口：**like 流的动态条目不必再猜字段位置，按链接解析即可**。
+
+**取证方式（下次复现用）**：带登录 Cookie + `Origin` / `Referer: https://www.bilibili.com` + 桌面 UA 直接请求这三个接口（无 Cookie 一律 `-101`）；`x/dynamic/feed/opus/detail` 也必须带同样的浏览器头，否则回的是 HTML 错误页而不是 JSON。`subject_id` 在 JSON 里是裸数字，19 位 id 用 `getLong` 读没问题，但**文本层面比对时别先转 Number**（会丢精度）。

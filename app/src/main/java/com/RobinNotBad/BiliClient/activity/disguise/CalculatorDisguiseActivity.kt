@@ -2,6 +2,7 @@ package com.RobinNotBad.BiliClient.activity.disguise
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +36,9 @@ class CalculatorDisguiseActivity : AppCompatActivity() {
 
     private lateinit var display: TextView
 
+    /** 每个键的原始字号（px）。缩放系数每次都乘在它上面，重复调用不会累积。 */
+    private val baseTextSizes = HashMap<TextView, Float>()
+
     /** 当前输入的表达式（同时就是"暗号"的比对对象）。 */
     private var expression: String = ""
 
@@ -48,6 +52,7 @@ class CalculatorDisguiseActivity : AppCompatActivity() {
         display = findViewById(R.id.disguise_display)
         bindKeypad(findViewById(R.id.disguise_keypad))
         applyDisguiseRoundPadding(findViewById(R.id.disguise_root))
+        fitTextSizes()
         render()
     }
 
@@ -151,5 +156,66 @@ class CalculatorDisguiseActivity : AppCompatActivity() {
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    /**
+     * 让字号跟着实际可用高度走（反馈 #329「按钮过小且数字被遮挡」）。
+     *
+     * 布局是按 weight 死比例切的，而手表屏从 200dp 到 400dp 都有：小屏上每行只剩 ~33dp，
+     * 19sp 的字会顶出按键、被裁掉一截。系数由 [CalculatorTextScale] 算，这里只负责在键盘
+     * 尺寸变化时套用它。
+     */
+    private fun fitTextSizes() {
+        val keypad = findViewById<ViewGroup>(R.id.disguise_keypad)
+        keypad.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (isFinishing || isDestroyed) return@addOnLayoutChangeListener
+            if (bottom - top == oldBottom - oldTop) return@addOnLayoutChangeListener
+            applyTextScale(keypad)
+        }
+        keypad.post { applyTextScale(keypad) }
+    }
+
+    /** 上一次真正套用的系数，避免每次布局都重算重设一遍。 */
+    private var appliedTextScale = 1f
+
+    /**
+     * 按键盘当前高度套用字号系数。
+     *
+     * 系数本身由 [CalculatorTextScale] 算（那边可单测）；这里只负责取尺寸、缓存原始字号、
+     * 递归套到每个键上。
+     */
+    private fun applyTextScale(keypad: ViewGroup) {
+        if (isFinishing || isDestroyed) return
+        // 行数直接读布局：写死常量的话，布局加一行就会静默按错误的行高算系数
+        val rowCount = keypad.childCount
+        if (rowCount <= 0) return
+        val rowHeightPx = keypad.height / rowCount.toFloat()
+        if (rowHeightPx <= 0f) return
+        val pxPerSp = resources.displayMetrics.scaledDensity
+        if (pxPerSp <= 0f) return
+        val scale = CalculatorTextScale.fit(rowHeightPx, pxPerSp)
+        // 系数没变就不重套；变回 1 时也要套一遍——乘的是原始字号，所以这一步是还原
+        if (scale == appliedTextScale) return
+        appliedTextScale = scale
+        applyScaleTo(display, scale)
+        scaleTextSize(keypad, scale)
+    }
+
+    private fun scaleTextSize(group: ViewGroup, scale: Float) {
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            if (child is ViewGroup) {
+                scaleTextSize(child, scale)
+                continue
+            }
+            val text = child as? TextView ?: continue
+            applyScaleTo(text, scale)
+        }
+    }
+
+    /** 系数乘在原始字号上（不是当前字号），所以反复调用不会累积，缩完也能还原。 */
+    private fun applyScaleTo(text: TextView, scale: Float) {
+        val base = baseTextSizes.getOrPut(text) { text.textSize }
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, base * scale)
     }
 }

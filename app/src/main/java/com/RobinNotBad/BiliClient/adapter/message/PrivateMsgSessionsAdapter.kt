@@ -5,8 +5,7 @@ import com.RobinNotBad.BiliClient.util.UiText
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.text.SpannableStringBuilder
-import android.text.Spanned
+import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.util.Log
 import android.view.LayoutInflater
@@ -23,7 +22,6 @@ import com.RobinNotBad.BiliClient.api.PrivateMsgApi
 import com.RobinNotBad.BiliClient.model.PrivateMessage
 import com.RobinNotBad.BiliClient.model.PrivateMsgSession
 import com.RobinNotBad.BiliClient.model.UserInfo
-import com.RobinNotBad.BiliClient.ui.widget.RadiusBackgroundSpan
 import com.RobinNotBad.BiliClient.util.CenterThreadPool
 import com.RobinNotBad.BiliClient.util.GlideUtil
 import com.RobinNotBad.BiliClient.util.MsgUtil
@@ -71,8 +69,10 @@ class PrivateMsgSessionsAdapter(
 
     companion object {
         private const val BADGE_TEXT_COLOR = Color.WHITE
-        private val BADGE_BG_COLOR = ColorScheme.PRIMARY
-        private const val BADGE_TEXT = "  未读 "
+
+        // 角标底色取当前主题的主色。写成 getter 而不是 val 快照：换主题时 ColorScheme 会重算色表，
+        // 快照会一直留着旧色（26.11.19 那批主题化改动里同类问题踩过一次）。
+        private val BADGE_BG_COLOR: Int get() = ColorScheme.PRIMARY
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PrivateMsgSessionsHolder {
@@ -150,18 +150,17 @@ class PrivateMsgSessionsAdapter(
             }
             // 系统会话的未读记在 biz_msg_unread_count 里，只看 unread 的话永远显示 0 条未读
             val unread = msgContent.unreadTotal()
-            if (unread > 0 && SharedPreferencesUtil.getBoolean(SharedPreferencesUtil.PRIVATE_MSG_UNREAD_BADGE_ENABLE, false)) {
-                val nameStr = SpannableStringBuilder(displayName)
-                val nameLength = displayName.length
-                nameStr.append(BADGE_TEXT)
-                nameStr.setSpan(
-                    RadiusBackgroundSpan(1, cardRoundRadius, BADGE_TEXT_COLOR, BADGE_BG_COLOR),
-                    nameLength + 1, nameStr.length, Spanned.SPAN_INCLUSIVE_EXCLUSIVE
+            holder.nameText.text = displayName
+            // 未读角标（反馈 #397）：原先它是拼在昵称文本尾部的一个 ReplacementSpan，
+            // 而昵称是 singleLine + ellipsize=end，名字一长就连角标一起被省略
+            // （OPPO Watch SE 圆屏 + 0.87 缩放下只剩一竖）。现在角标是独立的一列 View，
+            // 昵称再长也只是把自己省略掉，压不到它。
+            bindUnreadBadge(
+                holder.badgeText,
+                unread > 0 && SharedPreferencesUtil.getBoolean(
+                    SharedPreferencesUtil.PRIVATE_MSG_UNREAD_BADGE_ENABLE, false
                 )
-                holder.nameText.text = nameStr
-            } else {
-                holder.nameText.text = displayName
-            }
+            )
 
             val avatarUrl = when {
                 isSystem -> msgContent.accountAvatar
@@ -201,19 +200,41 @@ class PrivateMsgSessionsAdapter(
                 }
             }
             holder.itemView.setOnLongClickListener {
-                // 选好友模式下不给长按菜单：置顶/删除会话对「挑个人发消息」没有意义；
-                // 系统会话同样不给：talker_id 是合成的、没有主页可跳，删除还会让官方消息彻底没入口。
-                // 粉丝团会话给菜单（26.11.23）：它的未读原来在 App 里清不掉，靠「标为已读」补上
-                if (onSessionClick != null || isSystem) {
-                    false
-                } else {
-                    showSessionMenu(msgContent)
-                    true
-                }
+                // 选好友模式下不给长按菜单：置顶/删除会话对「挑个人发消息」没有意义。
+                // 粉丝团会话给菜单（26.11.23）：它的未读原来在 App 里清不掉，靠「标为已读」补上。
+                // 系统会话也给了（26.11.30）：社区中心 / 服务通知这两个板块的未读同样消不掉，
+                // 菜单里只放「标为已读」——没有置顶/删除/主页，不会像原来担心的那样自断官方消息入口。
+                if (onSessionClick != null) false else showSessionMenu(msgContent)
             }
         } catch (err: JSONException) {
             Log.e("PrivateMsgUserAdapter", err.toString())
         }
+    }
+
+    /**
+     * 绑定未读角标（反馈 #397）。
+     *
+     * 角标是条目右端独立的一列 View，不再是昵称文本的一部分：昵称再长也只是把自己
+     * 省略掉，压不到角标（布局见 cell_private_session.xml 里预览那一行的注释）。
+     *
+     * 底色在代码里画而不写成 drawable 资源：它要取当前主题的主色 ColorScheme.PRIMARY，
+     * 资源里只能写死一个颜色；圆角沿用 card_round，与卡片本身一致，换圆角档也跟着变。
+     * 每次绑定新画一个 GradientDrawable：只在绑定时用、不在绘制路径上（同 ThemeTint 的做法）。
+     */
+    private fun bindUnreadBadge(badge: TextView, show: Boolean) {
+        if (!show) {
+            // GONE 而不是 INVISIBLE：没有未读时这个位置不该占位，否则预览文字凭空短一截
+            badge.visibility = View.GONE
+            return
+        }
+        badge.text = context.getString(R.string.text_private_session_unread_badge)
+        badge.setTextColor(BADGE_TEXT_COLOR)
+        badge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cardRoundRadius.toFloat()
+            setColor(BADGE_BG_COLOR)
+        }
+        badge.visibility = View.VISIBLE
     }
 
     /**
@@ -224,14 +245,19 @@ class PrivateMsgSessionsAdapter(
      * 否则要等下一次整表刷新才看得到标记。同日加「聊天设置」：置顶/免打扰/标为已读
      * 这几件常用的留在这里一键切换，推送、拦截、拉黑这类不常动的收进设置页。
      */
-    private fun showSessionMenu(session: PrivateMsgSession) {
+    private fun showSessionMenu(session: PrivateMsgSession): Boolean {
         // 26.11.23：条目改成「先拼标签再配动作」。原先按下标硬编码 when(0/1/2/else)，
         // 现在「标为已读」只在有未读时出现、粉丝团会话又少两项，按下标会全部错位。
+        // 26.11.30：系统会话只有「标为已读」一项，危险项下标改成拼的时候顺手记，不再用 labels.size-1 硬算。
         val labels = ArrayList<String>(6)
         val actions = ArrayList<() -> Unit>(6)
+        val dangers = mutableSetOf<Int>()
+        // 系统会话（talker_id 由服务端合成）：置顶 / 免打扰 / 聊天设置 / 主页这些接口都只支持真实用户会话，
+        // 删除会话还会让官方消息彻底没入口——所以它只剩「标为已读」这一项。
+        val isSystem = session.isSystem()
 
-        // 粉丝团会话没有「置顶 / 免打扰 / 主页」这三件事：接口都只支持用户会话
-        if (!session.isFanGroup()) {
+        // 粉丝团会话同样没有「置顶 / 免打扰 / 主页」这三件事：接口都只支持用户会话
+        if (!isSystem && !session.isFanGroup()) {
             labels.add(if (session.isTop()) UiText.of("取消置顶") else UiText.of("置顶会话"))
             actions.add { setSessionTop(session, !session.isTop()) }
             labels.add(if (session.isDnd()) UiText.of("取消免打扰") else UiText.of("消息免打扰"))
@@ -244,26 +270,29 @@ class PrivateMsgSessionsAdapter(
         }
         // 单会话的聊天设置（推送 / 置顶 / 免打扰 / 拦截 / 拉黑）。粉丝团会话没有这些接口：
         // get_session_ss、set_push_ss、set_msg_dnd、update_intercept 都写明「仅支持用户会话」。
-        if (!session.isFanGroup()) {
+        if (!isSystem && !session.isFanGroup()) {
             labels.add(UiText.of("聊天设置"))
             actions.add { openChatSettings(session) }
         }
-        labels.add(UiText.of("删除会话"))
-        actions.add { confirmRemoveSession(session) }
-        val dangerIndex = labels.size - 1
-        if (!session.isFanGroup()) {
+        if (!isSystem) {
+            dangers.add(labels.size)
+            labels.add(UiText.of("删除会话"))
+            actions.add { confirmRemoveSession(session) }
             labels.add(UiText.of("查看用户主页"))
             actions.add { BiliTerminal.jumpToUser(context, session.talkerUid) }
         }
+        // 系统会话无未读时一项都没有：不弹空菜单，长按也不吞掉
+        if (labels.isEmpty()) return false
 
         TerminalDialog.menu(
             context = context,
             title = UiText.of("会话操作"),
             items = labels,
-            danger = setOf(dangerIndex)
+            danger = dangers
         ) { which ->
             actions.getOrNull(which)?.invoke()
         }.show()
+        return true
     }
 
     /**
@@ -421,12 +450,14 @@ class PrivateMsgSessionsAdapter(
         lateinit var nameText: TextView
         lateinit var contentText: TextView
         lateinit var timeText: TextView
+        lateinit var badgeText: TextView
 
         init {
             avatarView = itemView.findViewById(R.id.userAvatar)
             nameText = itemView.findViewById(R.id.userName)
             contentText = itemView.findViewById(R.id.userDesc)
             timeText = itemView.findViewById(R.id.sessionTime)
+            badgeText = itemView.findViewById(R.id.unreadBadge)
         }
     }
 }

@@ -1,15 +1,21 @@
 package com.RobinNotBad.BiliClient.activity.video
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.RobinNotBad.BiliClient.R
 import com.RobinNotBad.BiliClient.activity.base.InstanceActivity
+import com.RobinNotBad.BiliClient.activity.search.SearchBangumiFragment
 import com.RobinNotBad.BiliClient.activity.settings.login.LoginActivity
 import com.RobinNotBad.BiliClient.adapter.video.VideoCardAdapter
 import com.RobinNotBad.BiliClient.api.BangumiApi
@@ -43,24 +49,68 @@ import com.RobinNotBad.BiliClient.util.view.ImageAutoLoadScrollListener
  * 筛选刻意**不做整排 chip**：`condition` 接口下发 9 组条件（风格一组就有 45 个选项），
  * 手表宽度下横滑到底也看不全，且会吃掉列表本来就不多的竖向空间。改成一行
  * 「筛选：当前条件」+ [TerminalDialog] 分组单选，与本项目「搜索排序」同一套交互。
+ *
+ * **电影页复用本页**（[MovieActivity]，反馈 #291）：同一份实现，只把 [seasonType] 换成
+ * [BangumiIndexApi.SEASON_TYPE_MOVIE]。按类型分叉的只有四处：页名、页签名额（电影没有「追番」，
+ * 那个接口把 type=1 写死）、推荐排序（接口对电影不给「最多追番」）、筛选默认键（电影只有 4 组）。
+ * 做成子类而不是给 Intent 加参数，是因为菜单页与启动页都只按 `MenuActivity.btnNames` 里的 Class
+ * 起页、只多传一个 `from`；用子类这两个入口一行都不用改，也不会出现「点进电影、设成启动页却进番剧」。
  */
-class BangumiActivity : InstanceActivity() {
+open class BangumiActivity : InstanceActivity() {
 
     private companion object {
         const val TAB_RECOMMEND = 0
         const val TAB_FOLLOWING = 1
         const val TAB_INDEX = 2
-        const val TAB_COUNT = 3
+
+        /** 反馈 #350：番剧/电影页内直接搜，不必先退出去搜索页再切页签。 */
+        const val TAB_SEARCH = 3
+        const val TAB_COUNT = 4
+
+        /** 三个列表页签：只有它们有 `refreshes` / `recyclers` 那两套控件。 */
+        val LIST_TABS = intArrayOf(TAB_RECOMMEND, TAB_FOLLOWING, TAB_INDEX)
+
+        /** 搜索结果 Fragment 的 tag（`ensureSearchTab` 建、`switchTab` 复用）。 */
+        const val SEARCH_FRAGMENT_TAG = "bangumiSearch"
 
         /** 「全部」在 condition 接口里的通用 keyword。 */
         const val FILTER_ALL = "-1"
     }
+
+    /**
+     * 内容类型：番剧 [BangumiIndexApi.SEASON_TYPE_BANGUMI] / 电影 [BangumiIndexApi.SEASON_TYPE_MOVIE]。
+     *
+     * 子类覆写它就换了一个分区，本页其余逻辑全部按这个值分叉（见类注释）。
+     */
+    protected open val seasonType: Int get() = BangumiIndexApi.SEASON_TYPE_BANGUMI
+
+    /** 是否电影页：决定页名、页签名额、推荐排序与筛选默认键。 */
+    private val isMovie: Boolean get() = seasonType == BangumiIndexApi.SEASON_TYPE_MOVIE
+
+    /**
+     * 本页实际参与的页签下标。
+     *
+     * 电影没有「追番」：[BangumiApi.getFollowingList] 把 type=1 写死，拉回来全是番剧；
+     * 所有遍历页签的地方都走这份集合，漏改一处就会出现「空页签」或点进去没内容。
+     * 「搜索」两边都有（反馈 #350），电影页因此是三格、番剧页是四格，宽度都由 weight 自动均分。
+     */
+    private val activeTabs: IntArray
+        get() = if (isMovie) intArrayOf(TAB_RECOMMEND, TAB_INDEX, TAB_SEARCH)
+        else intArrayOf(TAB_RECOMMEND, TAB_FOLLOWING, TAB_INDEX, TAB_SEARCH)
 
     private lateinit var tabs: Array<TextView>
     private lateinit var refreshes: Array<SwipeRefreshLayout>
     private lateinit var recyclers: Array<RotaryRecyclerView>
     private lateinit var emptyTip: TextView
     private lateinit var filterEntry: TextView
+
+    // ===== 搜索页签（反馈 #350）=====
+    private lateinit var searchPanel: View
+    private lateinit var bangumiSearchInput: EditText
+    private lateinit var bangumiSearchGo: TextView
+
+    /** 懒建的搜索结果列表；只在本页存活期间复用，切走再切回不重新搜。 */
+    private var searchFragment: SearchBangumiFragment? = null
 
     private var currentTab = TAB_RECOMMEND
     private val loaded = BooleanArray(TAB_COUNT)
@@ -115,12 +165,13 @@ class BangumiActivity : InstanceActivity() {
         setContentView(R.layout.activity_bangumi)
         setMenuClick()
 
-        setPageName(getString(R.string.pagename_bangumi))
+        setPageName(getString(if (isMovie) R.string.pagename_movie else R.string.pagename_bangumi))
 
         tabs = arrayOf(
             findViewById(R.id.tabRecommend),
             findViewById(R.id.tabFollowing),
-            findViewById(R.id.tabIndex)
+            findViewById(R.id.tabIndex),
+            findViewById(R.id.tabSearch)
         )
         refreshes = arrayOf(
             findViewById(R.id.refreshRecommend),
@@ -135,13 +186,36 @@ class BangumiActivity : InstanceActivity() {
         emptyTip = findViewById(R.id.emptyTip)
         filterEntry = findViewById(R.id.filterEntry)
 
-        for (i in 0 until TAB_COUNT) {
+        // 搜索页签（反馈 #350）：番剧说「搜索番剧」、电影说「搜索电影」，只是 hint 不同
+        searchPanel = findViewById(R.id.searchPanel)
+        bangumiSearchInput = findViewById(R.id.bangumiSearchInput)
+        bangumiSearchGo = findViewById(R.id.bangumiSearchGo)
+        bangumiSearchInput.setHint(
+            if (isMovie) R.string.text_bangumi_search_hint_movie
+            else R.string.text_bangumi_search_hint_bangumi
+        )
+        bangumiSearchGo.setOnClickListener { submitSearch() }
+        bangumiSearchInput.setOnEditorActionListener { _, actionId, event ->
+            val enter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || enter) {
+                submitSearch()
+                true
+            } else false
+        }
+
+        // 电影页没有「追番」页签：把那一格藏掉，剩下两格按 layout_weight 自动均分整条（布局不用改）
+        if (isMovie) tabs[TAB_FOLLOWING].visibility = View.GONE
+
+        for (i in LIST_TABS) {
             // 下拉刷新转圈统一到主题主色（SwipeRefreshLayout 默认色与主题无关）
             refreshes[i].setColorSchemeColors(ColorScheme.PRIMARY)
             refreshes[i].isRefreshing = false
             recyclers[i].layoutManager = CustomLinearManager(this)
             recyclers[i].setHasFixedSize(true)
             ImageAutoLoadScrollListener.installIfEnabled(recyclers[i])
+        }
+        // 页签点击：三个列表 + 「搜索」都要能点，所以遍历 activeTabs（电影页没有「追番」）
+        for (i in activeTabs) {
             val tab = i
             tabs[i].setOnClickListener { switchTab(tab) }
         }
@@ -202,21 +276,56 @@ class BangumiActivity : InstanceActivity() {
         currentTab = tab
         // 换页时先收起上一个页签留下的空态/失败态提示，避免「切过来先看到别人的报错」
         hideEmptyState()
-        for (i in 0 until TAB_COUNT) {
-            val selected = i == tab
+        for (i in activeTabs) {
             // 选中态 = 玻璃胶囊 + 主色竖条 + 亮文字，未选中 = 次级灰文字；
             // 色值/材质全部交给 SegmentedBarStyle（走 ColorScheme，切主题与亮暗模式自动跟着变）
-            SegmentedBarStyle.applyItem(tabs[i], selected)
-            refreshes[i].visibility = if (selected) View.VISIBLE else View.GONE
+            SegmentedBarStyle.applyItem(tabs[i], i == tab)
         }
+        // 只有三个列表页签有 refreshes，搜索页签是独立的 searchPanel（反馈 #350）
+        for (i in LIST_TABS) {
+            refreshes[i].visibility = if (i == tab) View.VISIBLE else View.GONE
+        }
+        searchPanel.visibility = if (tab == TAB_SEARCH) View.VISIBLE else View.GONE
         filterEntry.visibility = if (tab == TAB_INDEX) View.VISIBLE else View.GONE
 
         when (tab) {
             TAB_RECOMMEND -> if (!loaded[TAB_RECOMMEND]) loadRecommend(true) else renderEmpty()
             TAB_FOLLOWING -> if (!loaded[TAB_FOLLOWING]) loadFollowing(true) else renderEmpty()
             TAB_INDEX -> if (!loaded[TAB_INDEX]) loadIndex(true) else renderEmpty()
+            TAB_SEARCH -> {
+                ensureSearchTab()
+                // 键盘只在用户主动切到搜索页签时才弹，避免刚进页面就顶起软键盘
+                bangumiSearchInput.requestFocus()
+            }
         }
         refreshFilterEntry()
+    }
+
+    // ===================== 搜索页签（反馈 #350）=====================
+
+    /** 搜索页签的 Fragment 懒加载：第一次切过去才建，之后复用（结果与滚动位置都保留）。 */
+    private fun ensureSearchTab() {
+        if (searchFragment != null) return
+        val fragment = SearchBangumiFragment.newInstance()
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.bangumiSearchContainer, fragment, SEARCH_FRAGMENT_TAG)
+            .commitAllowingStateLoss()
+        searchFragment = fragment
+    }
+
+    /** 把输入框里的词交给结果列表；空词不动（避免一次空搜索把已有结果清掉）。 */
+    private fun submitSearch() {
+        val keyword = bangumiSearchInput.text?.toString()?.trim().orEmpty()
+        if (keyword.isEmpty()) return
+        ensureSearchTab()
+        searchFragment?.searchFor(keyword)
+        // 收起软键盘，否则手表上键盘会一直盖住结果列表
+        hideSoftKeyboard()
+    }
+
+    private fun hideSoftKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+        imm.hideSoftInputFromWindow(bangumiSearchInput.windowToken, 0)
     }
 
     // ===================== 空态 / 失败态 =====================
@@ -321,8 +430,16 @@ class BangumiActivity : InstanceActivity() {
             var hasNext = false
             var error: Exception? = null
             try {
-                // 推荐 = 索引接口 + 固定「最多追番」排序、不带任何筛选条件
-                val result = BangumiIndexApi.getIndex(null, BangumiIndexApi.ORDER_MOST_FOLLOWED, page)
+                // 推荐 = 索引接口 + 固定排序、不带任何筛选条件。
+                // 电影没有「最多追番」这个排序（接口对它只给 8/2/0/4），退回综合排序。
+                val recommendOrder = if (isMovie) {
+                    BangumiIndexApi.ORDER_DEFAULT
+                } else {
+                    BangumiIndexApi.ORDER_MOST_FOLLOWED
+                }
+                val result = BangumiIndexApi.getIndex(
+                    null, recommendOrder, page, seasonType = seasonType
+                )
                 cards = result.cards
                 hasNext = result.hasNext
             } catch (e: Exception) {
@@ -466,7 +583,7 @@ class BangumiActivity : InstanceActivity() {
             var hasNext = false
             var error: Exception? = null
             try {
-                val result = BangumiIndexApi.getIndex(filters, order, page)
+                val result = BangumiIndexApi.getIndex(filters, order, page, seasonType = seasonType)
                 cards = result.cards
                 hasNext = result.hasNext
             } catch (e: Exception) {
@@ -516,7 +633,7 @@ class BangumiActivity : InstanceActivity() {
         CenterThreadPool.run {
             var condition: BangumiIndexApi.Condition? = null
             try {
-                condition = BangumiIndexApi.getCondition()
+                condition = BangumiIndexApi.getCondition(seasonType)
             } catch (e: Exception) {
                 report(e)
             }
