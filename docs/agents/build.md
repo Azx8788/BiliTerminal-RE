@@ -19,6 +19,7 @@
 
 - **单测任务名带 flavor 前缀**（26.10.11 起引入 `standard` / `coexist` 两个 product flavor，见 `docs/architecture-map.md` §7.37）：`testDebugUnitTest` **已不存在**，写成它 Gradle 直接报任务找不到。
 - 产物按 flavor 分目录：`app/build/outputs/apk/<flavor>/<buildType>/app-<flavor>-<abi>-<buildType>.apk`（发布附件里普通版会被 CI 改名回历史名 `app-<abi>-release.apk`，共存版是 `app-coexist-<abi>-release.apk`）。
+- **要「32/64 位 × 正式/测试」四个能直接装的包**：`./gradlew.bat :app:distFourApks` → `app/build/dist/` 下 `BiliTerminal-<版本>-<release|debug>-<32bit|64bit>.apk` 四个单文件 APK。**只复制、不改 AGP 的 outputFileName**：CI 发版脚本按 `app-standard-<abi>-release.apk` 搬运，老客户端的更新检查（`util/UpdateRelease.kt`）认 GitHub 上 `app-<abi>-release.apk` 这个精确文件名，改产物名等于让存量用户永久收不到更新。`local.properties` 配了 `KEY_PATH` 时 debug 与 release 用同一份签名，测试版可直接覆盖正式版安装，不必卸载。
 
 ## 交互式构建 / 装包（build_tui.py）
 

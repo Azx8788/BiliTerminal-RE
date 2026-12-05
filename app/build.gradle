@@ -270,7 +270,14 @@ android {
         }
     }
 
-    // APK 按架构独立打包（仅 assembleRelease 时生效），并额外生成包含所有架构的通用包
+    // APK 按 ABI 独立打包：32 位（armeabi-v7a）/ 64 位（arm64-v8a）/ 模拟器（x86）各一个，
+    // 外加一个全架构 universal 包。
+    //
+    // **产物名不要改**：CI 发版脚本（.github/workflows/build-release.yml）按
+    // app-standard-<abi>-release.apk 搬运，再改回 app-<abi>-release.apk 供老客户端更新；
+    // util/UpdateRelease.kt 认的是这个精确文件名，一改名存量用户就永久收不到更新。
+    // 想要「32/64 位 × 正式/测试」四个可直接安装的包，用 `:app:distFourApks`——
+    // 它只复制现成产物并改名，不碰 AGP 的输出命名。
     splits {
         abi {
             enable true
@@ -299,49 +306,55 @@ def desktopCandidates = [
         "${System.getProperty('user.dir')}\\.."
 ]
 def desktopPath = desktopCandidates.find { new File(it).exists() } ?: "${System.getProperty('user.home')}\\Desktop"
-def apkOutputPath = "${projectDir}/build/outputs/apk/release"
+// 加了 flavor 之后产物在 apk/<flavor>/<buildType>/ 下，旧路径 apk/release 已不存在
+def apkOutputDirs = [
+        "${projectDir}/build/outputs/apk/standard/release",
+        "${projectDir}/build/outputs/apk/standard/debug",
+]
 
 task copyApkToDesktop {
-    dependsOn 'assembleRelease'
-    
+    dependsOn 'assembleStandardRelease', 'assembleStandardDebug'
+
     doLast {
         def desktopDir = new File(desktopPath)
-        def apkDir = new File(apkOutputPath)
-        
-        if (!apkDir.exists()) {
-            println "APK directory not found: ${apkDir.absolutePath}"
-            return
-        }
-        
-        apkDir.eachFileMatch(~/.*\.apk/) { apkFile ->
-            def destFile = new File(desktopDir, apkFile.name)
-            
-            if (destFile.exists()) {
-                println "Removing old APK: ${destFile.absolutePath}"
-                destFile.delete()
+
+        apkOutputDirs.each { path ->
+            def apkDir = new File(path)
+            if (!apkDir.exists()) {
+                println "APK directory not found: ${apkDir.absolutePath}"
+                return
             }
-            
-            println "Copying APK to desktop: ${apkFile.name}"
-            destFile.withOutputStream { os ->
-                apkFile.withInputStream { is ->
-                    os << is
+
+            apkDir.eachFileMatch(~/.*\.apk/) { apkFile ->
+                def destFile = new File(desktopDir, apkFile.name)
+
+                if (destFile.exists()) {
+                    println "Removing old APK: ${destFile.absolutePath}"
+                    destFile.delete()
                 }
-            }
-            
-            println "APK copied successfully to: ${destFile.absolutePath}"
-            
-            println "Installing APK via ADB..."
-            def adbCmd = "adb install -r ${destFile.absolutePath}"
-            println "Executing: $adbCmd"
-            def process = adbCmd.execute()
-            process.in.eachLine { line -> println "ADB output: $line" }
-            process.err.eachLine { line -> println "ADB error: $line" }
-            process.waitFor()
-            
-            if (process.exitValue() == 0) {
-                println "APK installed successfully!"
-            } else {
-                println "ADB install failed with exit code: ${process.exitValue()}"
+
+                println "Copying APK to desktop: ${apkFile.name}"
+                destFile.withOutputStream { os ->
+                    apkFile.withInputStream { is ->
+                        os << is
+                    }
+                }
+
+                println "APK copied successfully to: ${destFile.absolutePath}"
+
+                println "Installing APK via ADB..."
+                def adbCmd = "adb install -r ${destFile.absolutePath}"
+                println "Executing: $adbCmd"
+                def process = adbCmd.execute()
+                process.in.eachLine { line -> println "ADB output: $line" }
+                process.err.eachLine { line -> println "ADB error: $line" }
+                process.waitFor()
+
+                if (process.exitValue() == 0) {
+                    println "APK installed successfully!"
+                } else {
+                    println "ADB install failed with exit code: ${process.exitValue()}"
+                }
             }
         }
     }
@@ -487,4 +500,46 @@ tasks.matching { it.name == 'check' }.configureEach { dependsOn 'verifyVersionCo
 tasks.withType(Test).configureEach {
     inputs.file(file('src/main/AndroidManifest.xml'))
     inputs.file(file('src/main/res/xml/network_security_config.xml'))
+}
+
+// ── 交付用「四合一」收拢 ───────────────────────────────────────────────────
+// ./gradlew :app:distFourApks  →  build/dist/ 下四个可直接安装的单文件 APK：
+//   BiliTerminal-26.12.01-release-64bit.apk   64 位正式（arm64-v8a，R8 混淆）
+//   BiliTerminal-26.12.01-release-32bit.apk   32 位正式（armeabi-v7a，R8 混淆）
+//   BiliTerminal-26.12.01-debug-64bit.apk     64 位测试（不混淆，可覆盖正式版安装）
+//   BiliTerminal-26.12.01-debug-32bit.apk     32 位测试
+//
+// **只复制、不改 AGP 的 outputFileName**：CI 发版脚本与老客户端的更新检查都按
+// app-standard-<abi>-release.apk / app-<abi>-release.apk 精确匹配，改名会断更。
+// 这里也不引入 zip——每个文件本身就是安装包。
+def distRoot = new File(buildDir, 'dist')
+def standardApkRoot = new File(buildDir, 'outputs/apk/standard')
+def distVersionName = appVersionName
+
+task distFourApks {
+    group = 'build'
+    description = '产出 32/64 位 × 正式/测试 四个可直接安装的 APK 到 build/dist/'
+    dependsOn 'assembleStandardRelease', 'assembleStandardDebug'
+
+    doLast {
+        distRoot.mkdirs()
+        distRoot.listFiles()?.each { it.delete() }
+
+        def wanted = [
+                ['release', 'arm64-v8a', '64bit'],
+                ['release', 'armeabi-v7a', '32bit'],
+                ['debug', 'arm64-v8a', '64bit'],
+                ['debug', 'armeabi-v7a', '32bit'],
+        ]
+        wanted.each { type, abi, bits ->
+            def src = new File(standardApkRoot, "${type}/app-standard-${abi}-${type}.apk")
+            if (!src.exists()) {
+                throw new GradleException("缺少产物 ${src.absolutePath}，先跑 assembleStandardRelease / assembleStandardDebug")
+            }
+            def dst = new File(distRoot, "BiliTerminal-${distVersionName}-${type}-${bits}.apk")
+            dst.bytes = src.bytes
+            println "  ${dst.name}  ${String.format('%.1f MB', dst.length() / 1024.0 / 1024.0)}"
+        }
+        println "输出目录：${distRoot.absolutePath}"
+    }
 }
